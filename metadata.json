@@ -1,0 +1,6 @@
+{
+  "name": "RSET Campus Explorer",
+  "description": "Interactive 3D map of the Rajagiri School of Engineering & Technology campus in Kochi with architectural detail, search, category filters, and smooth camera navigation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
