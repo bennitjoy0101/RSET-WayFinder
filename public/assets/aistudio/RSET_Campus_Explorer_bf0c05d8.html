@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RSET Campus Explorer</title>
+<meta name="claude:search" content="Interactive isometric 2.5D map of the Rajagiri School of Engineering & Technology campus in Kochi. Labelled buildings, search and filters, and a smooth fly-to camera when you click a building. Similar to a campus wayfinding map.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg1:#cfe3ea;--bg2:#eaf1e6;--grass:#9ccb82;--field:#b4da98;--water:#74b8d8;--road:#6f7782;--lot:#8e949e;--soil:#8a6a4b;--t1:#3f8f52;--t2:#5aaa68;
+--panel:rgba(255,255,255,.8);--ink:#1b2631;--muted:#5b6a79;--line:rgba(20,40,60,.12);--accent:#d6403a;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+:root[data-theme=dark]{--bg1:#0d1620;--bg2:#17252f;--grass:#3d6a49;--field:#4b7b55;--water:#2b5d7e;--road:#3a414b;--lot:#48505a;--soil:#4a3b2d;--t1:#2c5f3b;--t2:#3d7a4c;--panel:rgba(22,31,41,.8);--ink:#e8eef4;--muted:#9aabbb;--line:rgba(255,255,255,.14)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg1:#0d1620;--bg2:#17252f;--grass:#3d6a49;--field:#4b7b55;--water:#2b5d7e;--road:#3a414b;--lot:#48505a;--soil:#4a3b2d;--t1:#2c5f3b;--t2:#3d7a4c;--panel:rgba(22,31,41,.8);--ink:#e8eef4;--muted:#9aabbb;--line:rgba(255,255,255,.14)}}
+html,body{height:100%;margin:0}
+body{font:14px/1.4 ui-rounded,"Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg1);overflow:hidden}
+#stage{position:fixed;inset:0;background:radial-gradient(120% 90% at 50% 100%,var(--bg2),var(--bg1));cursor:grab;touch-action:none}
+#stage:active{cursor:grabbing}
+svg{width:100%;height:100%;display:block}
+.soilL{fill:var(--soil)}.soilR{fill:var(--soil);filter:brightness(.8)}
+.grass{fill:var(--grass)}.water{fill:var(--water)}.road{stroke:var(--road);fill:none;stroke-linecap:round;stroke-linejoin:round}
+.dash{stroke:#fff;stroke-opacity:.55;fill:none;stroke-dasharray:6 8}
+.field{fill:var(--field)}.lot{fill:var(--lot)}.rd{fill:var(--road);stroke:var(--lot);stroke-width:2}.fl{fill:none;stroke:#fff;stroke-opacity:.6;stroke-width:1.5}
+.gl,.gr{fill:none;stroke:#3f5f7c;stroke-width:4.5;stroke-dasharray:5 4;pointer-events:none}.gl{stroke-opacity:.62}.gr{stroke-opacity:.45}
+.b,.f{cursor:pointer;transition:filter .2s}
+.b.hl,.f.hl{filter:brightness(1.13)}
+.sel .top,.f.sel{stroke:var(--accent);stroke-width:2.5}
+.f.sel{stroke-dasharray:none}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lbl{position:absolute;left:0;top:0;display:flex;gap:6px;align-items:center;padding:5px 10px 5px 8px;border-radius:99px;background:var(--panel);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid var(--line);color:var(--ink);font:600 12px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,.14);transition:opacity .25s}
+.lbl i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.lbl.on{outline:2px solid var(--c)}.lbl.off{opacity:0;pointer-events:none}
+.glass{background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.16)}
+.brand{position:fixed;left:16px;top:calc(12px + env(safe-area-inset-top,0px));padding:10px 14px;display:flex;align-items:baseline;gap:8px}
+.brand b{font-size:17px;letter-spacing:.02em}.brand span{color:var(--muted);font-size:13px}
+.panel{position:fixed;left:16px;top:calc(68px + env(safe-area-inset-top,0px));bottom:16px;width:272px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.panel input{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none}
+.panel input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:inherit;font-size:12px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:99px;padding:4px 10px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg1);border-color:var(--ink)}
+#list{overflow:auto;margin:0 -4px;padding:0 4px;display:flex;flex-direction:column;gap:2px}
+.it{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.it:hover,.it.on{background:var(--line)}
+.it i{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none}
+.it small{color:var(--muted);margin-left:auto}
+.card{position:fixed;right:16px;top:calc(12px + env(safe-area-inset-top,0px));width:320px;padding:18px;transform:translateX(24px);opacity:0;pointer-events:none;transition:transform .45s cubic-bezier(.2,.8,.2,1),opacity .3s}
+.card.show{transform:none;opacity:1;pointer-events:auto}
+.card h2{margin:0 0 6px;font-size:22px;letter-spacing:-.01em}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px}
+.tag i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.card p{margin:0 0 14px;color:var(--muted);max-width:60ch}
+.btn{font:inherit;font-weight:600;color:var(--bg1);background:var(--ink);border:0;border-radius:10px;padding:8px 14px;cursor:pointer}
+.ctrl{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;overflow:hidden}
+.ctrl button{width:42px;height:42px;border:0;background:transparent;color:var(--ink);font-size:20px;cursor:pointer}
+.ctrl button+button{border-top:1px solid var(--line)}
+.hint{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);padding:7px 14px;font-size:12px;color:var(--muted);border-radius:99px;white-space:nowrap}
+@media(max-width:760px){
+.panel{top:auto;left:10px;right:10px;width:auto;height:36vh;bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+.brand{left:10px}.card{left:10px;right:10px;width:auto;top:auto;bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+body.has .panel{display:none}.hint{display:none}.ctrl{bottom:calc(38vh + 10px)}body.has .ctrl{bottom:calc(210px + env(safe-area-inset-bottom,0px))}}
+@media(prefers-reduced-motion:reduce){.card,.lbl{transition:none}}
+</style></head><body>
+<div id="stage"><svg id="svg" role="img" aria-label="Isometric map of the campus"><g id="world"></g></svg></div>
+<div id="labels"></div>
+<header class="brand glass"><b>RSET</b><span>Campus Explorer</span></header>
+<aside class="panel glass">
+<input id="q" type="search" placeholder="Search buildings and grounds" aria-label="Search places">
+<div class="chips" id="chips"></div>
+<div id="list"></div>
+</aside>
+<section class="card glass" id="card" aria-live="polite">
+<h2 id="cn"></h2><div class="tag" id="ct"><i></i><span></span></div><p id="cd"></p>
+<button class="btn" id="back">Back to overview</button>
+</section>
+<div class="ctrl glass"><button id="zi" aria-label="Zoom in">+</button><button id="zo" aria-label="Zoom out">−</button><button id="home" aria-label="Reset view">⌂</button></div>
+<div class="hint glass">Drag to pan · scroll to zoom · click a building</div>
+<script>
+// ---------- DATA: edit/extend this to grow the map ----------
+// b: boxes [x,y,w,d,height,z0?,color?] on a 100×100 ground grid. flat: ground shapes.
+const C={acad:['Academic','#e0524a'],fac:['Facilities','#e9a23b'],sport:['Sports','#3fa66b'],entry:['Entry & roads','#4a7fe0']};
+const WALL='#efe4d3',RED='#c8453f';
+const PLACES=[
+{id:'ke',n:'KE Block',c:'acad',door:0,inset:1,d:'The tallest academic block, on the lake side of the campus, recognisable by its green roof.',wall:'#e3e6ea',roof:'#5fae8f',b:[[12,34,16,12,26],[28,34,6,12,34],[16,37,4,3,2.5,26,'#b9bec6'],[22,40,3,3,2,26,'#aab0b9'],[29,36,4,4,2,34,'#b9bec6']]},
+{id:'pg',n:'PG Centre',c:'acad',door:0,d:'The postgraduate centre, next to the main building.',wall:WALL,roof:RED,b:[[32,36,12,10,20]]},
+{id:'main',n:'Main Building',c:'acad',door:1,d:'The central building, wrapped around an open courtyard. Most routes on campus pass it.',wall:WALL,roof:RED,b:[[44,44,22,5,16],[44,57,22,5,16],[44,49,5,8,16],[61,49,5,8,16]]},
+{id:'chavara',n:'Chavara Hall',c:'fac',door:0,d:'The hall behind the main building, near the canteen.',wall:WALL,roof:RED,b:[[62,22,12,10,10]]},
+{id:'canteen',n:'Canteen',c:'fac',d:'The campus canteen, between the main building and Chavara Hall.',wall:WALL,roof:RED,b:[[52,28,8,6,6]]},
+{id:'exam',n:'Exam Centre',c:'acad',d:'The examination centre, behind the PG Centre.',wall:WALL,roof:RED,b:[[36,18,10,8,8]]},
+{id:'mba',n:'MBA Campus',c:'acad',door:0,d:'The MBA campus, reached by sky walk from the main area.',wall:'#e8c9bd',roof:RED,b:[[78,10,16,12,28]]},
+{id:'gate',n:'Main Gate',c:'entry',d:'The entry gate. The entrance road leads from here to the roundabout.',wall:'#d9d2c7',roof:'#b9362f',b:[[90,70,2,3,7],[90,79,2,3,7],[90,70,2,12,2,7]]},
+{id:'round',n:'Roundabout',c:'entry',d:'Where the entrance road splits towards the main building and Chavara Hall.',flat:{o:[78,58,7],k:'rd'}},
+{id:'bus',n:'Bus Bay',c:'fac',d:'Parking for the college buses, beside the main building.',flat:{r:[30,58,12,12],k:'lot'},b:[0,1,2,3,4,5].map(i=>[31+i*1.8,59,1.3,6,2,0,'#f2c230'])},
+{id:'cricket',n:'Cricket Ground',c:'sport',d:'The cricket field at the front-left of the campus.',flat:{o:[18,82,11],k:'field'},deco:()=>`<polygon fill="#dcc98e" style="pointer-events:none" points="${pts(rect(16.8,76.5,2.4,11))}"/>`},
+{id:'football',n:'Football Ground',c:'sport',d:'The football field, next to the cricket ground.',flat:{r:[32,74,16,18],k:'field'},deco:()=>`<polyline class="fl" style="pointer-events:none" points="${pts([P(33.2,83),P(46.8,83)])}"/><polygon class="fl" style="pointer-events:none" points="${pts(circ(40,83,3))}"/>`},
+{id:'parking',n:'Parking',c:'fac',d:'Visitor and staff parking near Chavara Hall.',flat:{r:[84,32,10,10],k:'lot'}}
+];
+const ROADS=[[[100,76],[90,76],[82,64]],[[72,61],[66,67],[42,67]],[[78,51],[78,30],[74,27]]];
+const PONDS=[[56,75,4],[55,52,0,'r']];
+// ---------- projection ----------
+const S=7,K=.866,P=(x,y,z=0)=>[(x-y)*S*K,(x+y)*S*.5-z*S*.62];
+const pts=a=>a.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+const sh=(h,f)=>'#'+[1,3,5].map(i=>Math.min(255,Math.round(parseInt(h.substr(i,2),16)*f)).toString(16).padStart(2,'0')).join('');
+const circ=(cx,cy,r,n=30)=>Array.from({length:n},(_,i)=>P(cx+r*Math.cos(i*6.2832/n),cy+r*Math.sin(i*6.2832/n)));
+const rect=(x,y,w,d,z=0)=>[P(x,y,z),P(x+w,y,z),P(x+w,y+d,z),P(x,y+d,z)];
+const palm=(x,y,s=1)=>{const [a,b]=P(x,y),h=22*s;let f='';for(let k=0;k<6;k++){const an=k*1.047+x,dx=Math.cos(an)*11*s,dy=Math.sin(an)*4*s;f+=`<path d="M${a} ${b-h}Q${a+dx*.6} ${b-h-7*s} ${a+dx} ${b-h+5*s+dy}" stroke="var(--t1)" stroke-width="2.6" fill="none" stroke-linecap="round"/>`}return `<g><path d="M${a} ${b}Q${a+3*s} ${b-h*.5} ${a+1} ${b-h}" stroke="#7a5a3a" stroke-width="2.6" fill="none"/>${f}<circle cx="${a+1}" cy="${b-h}" r="1.8" fill="#5b3d22"/></g>`};
+const shadow=([x,y,w,d,h])=>{const s=Math.min(h*.35,8),t=s*.3;return `<polygon fill="#000" fill-opacity=".17" style="pointer-events:none" points="${pts([[x,y],[x+w,y],[x+w+s,y+t],[x+w+s,y+d+t],[x+s,y+d+t],[x,y+d]].map(q=>P(...q)))}"/>`};
+function box(pl,x,y,w,d,h,z0=0,col,i=0){
+ const wl=col||pl.wall,rf=col||pl.roof,t=z0+h,n=Math.max(1,Math.round(h/3.4)),hip=!col&&pl.roof==RED;
+ const D=(a,f)=>`<polygon fill="${f}" points="${pts(a)}"/>`;
+ let s=D([P(x,y+d,z0),P(x+w,y+d,z0),P(x+w,y+d,t),P(x,y+d,t)],sh(wl,.93))+D([P(x+w,y+d,z0),P(x+w,y,z0),P(x+w,y,t),P(x+w,y+d,t)],sh(wl,.74));
+ if(!col&&h>4){
+  if(!z0)s+=D([P(x,y+d,0),P(x+w,y+d,0),P(x+w,y+d,1.3),P(x,y+d,1.3)],'#0002')+D([P(x+w,y+d,0),P(x+w,y,0),P(x+w,y,1.3),P(x+w,y+d,1.3)],'#0004');
+  for(let k=0;k<n;k++){const z=z0+(k+.5)*h/n+.5;
+   if(w>3)s+=`<polyline class="gl" points="${pts([P(x+1,y+d,z),P(x+w-1,y+d,z)])}"/>`;
+   if(d>3)s+=`<polyline class="gr" points="${pts([P(x+w,y+d-1,z),P(x+w,y+1,z)])}"/>`}}
+ if(pl.door===i){const c=x+w/2;s+=D([P(c-1.3,y+d,0),P(c+1.3,y+d,0),P(c+1.3,y+d,2.8),P(c-1.3,y+d,2.8)],'#3b2f2a')+D([P(c-2.4,y+d,3.4),P(c+2.4,y+d,3.4),P(c+2.4,y+d+1.8,3.4),P(c-2.4,y+d+1.8,3.4)],'#e2d7c4')+[-2.2,2.2].map(o=>`<polyline fill="none" stroke="#f4ecdc" stroke-width="1.6" points="${pts([P(c+o,y+d+1.6,0),P(c+o,y+d+1.6,3.4)])}"/>`).join('')}
+ if(hip){const o=.7,m=Math.min(w,d)/2,rh=Math.min(m*.9+1,5),e=[[x-o,y-o],[x+w+o,y-o],[x+w+o,y+d+o],[x-o,y+d+o]],wd=w>=d,a=wd?[x+m,y+d/2]:[x+w/2,y+m],b=wd?[x+w-m,y+d/2]:[x+w/2,y+d-m];
+  const v=k=>k=='a'?P(...a,t+rh):k=='b'?P(...b,t+rh):P(...e[k],t);
+  const F=wd?[[[0,1,'b','a'],.9],[[3,0,'a'],.84],[[1,2,'b'],.76],[[2,3,'a','b'],1]]:[[[0,1,'a'],.9],[[3,0,'a','b'],.84],[[1,2,'b','a'],.76],[[2,3,'b'],1]];
+  F.forEach(([f,c])=>s+=`<polygon class="top" fill="${sh(rf,c)}" stroke="${sh(rf,.65)}" stroke-width=".6" points="${pts(f.map(k=>v(k)))}"/>`);
+  s+=`<polyline fill="none" stroke="${sh(rf,1.3)}" stroke-width="1.4" style="pointer-events:none" points="${pts([v('a'),v('b')])}"/>`}
+ else{s+=`<polygon class="top" fill="${rf}" stroke="${sh(rf,.8)}" stroke-width=".6" points="${pts(rect(x,y,w,d,t))}"/>`;if(pl.inset&&!col&&w>3&&d>3)s+=`<polygon fill="${sh(rf,.85)}" style="pointer-events:none" points="${pts(rect(x+.8,y+.8,w-1.6,d-1.6,t))}"/>`}
+ return `<g class="b" data-id="${pl.id}">${s}</g>`}
+// ---------- build scene ----------
+const world=document.getElementById('world'),occ=[];
+let g=`<polygon class="soilL" points="${pts([P(0,100),P(100,100),P(100,100,-5),P(0,100,-5)])}"/><polygon class="soilR" points="${pts([P(100,100),P(100,0),P(100,0,-5),P(100,100,-5)])}"/><polygon class="grass" points="${pts(rect(0,0,100,100))}"/>`;
+g+=`<polygon class="water" points="${pts([[0,0],[100,0],[100,5],[9,5],[5,9],[5,100],[0,100]].map(p=>P(...p)))}"/>`;
+ROADS.forEach(r=>{const p=pts(r.map(q=>P(...q)));g+=`<polyline class="road" style="stroke:var(--lot)" stroke-width="18.5" points="${p}"/><polyline class="road" stroke-width="15" points="${p}"/><polyline class="dash" stroke-width="1.5" points="${p}"/>`});
+[[[72,55],[67,53]],[[44,64.5],[66,64.5]],[[38,47],[44,47]]].forEach(r=>{g+=`<polyline class="road" style="stroke:#c9806c" stroke-width="5" points="${pts(r.map(q=>P(...q)))}"/>`});PONDS.forEach(p=>{if(p[3]){g+=`<polygon class="water" points="${pts(rect(50,50,10,6))}"/>`}else{g+=`<polygon class="water" points="${pts(circ(p[0],p[1],p[2]))}"/>`;occ.push([p[0]-p[2],p[1]-p[2],p[2]*2,p[2]*2])}});
+const dyn=[],info={};
+PLACES.forEach(pl=>{
+ let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,top=0;
+ const ext=(x,y,w,d)=>{x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+w);y1=Math.max(y1,y+d);occ.push([x,y,w,d])};
+ const f=pl.flat;
+ if(f){const o=f.o,r=f.r;
+  if(o){ext(o[0]-o[2],o[1]-o[2],o[2]*2,o[2]*2);g+=`<polygon class="f ${f.k}" data-id="${pl.id}" points="${pts(circ(...o))}"/>`;
+   if(f.k=='rd')g+=`<polygon class="grass" style="pointer-events:none" points="${pts(circ(o[0],o[1],3.4))}"/>`;else g+=`<polygon class="fl" style="pointer-events:none" points="${pts(circ(o[0],o[1],o[2]-1.5))}"/>`}
+  else{ext(...r);g+=`<polygon class="f ${f.k}" data-id="${pl.id}" points="${pts(rect(...r))}"/>`;if(f.k=='field')g+=`<polygon class="fl" style="pointer-events:none" points="${pts(rect(r[0]+1.2,r[1]+1.2,r[2]-2.4,r[3]-2.4))}"/>`}}
+ (pl.b||[]).forEach((b,i)=>{ext(b[0],b[1],b[2],b[3]);if(!b[5]&&!b[6])g+=shadow(b);top=Math.max(top,(b[5]||0)+b[4]);dyn.push([b[0]+b[1],box(pl,b[0],b[1],b[2],b[3],b[4],b[5],b[6],i)])});
+ if(pl.deco)g+=pl.deco();info[pl.id]={cx:(x0+x1)/2,cy:(y0+y1)/2,top}});
+dyn.push([136,palm(78,58,1.4)]);let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const dseg=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy)));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)};
+for(let i=0;i<320;i++){const x=rnd()*96+2,y=rnd()*96+2;
+ if(x<9||y<9||occ.some(o=>x>o[0]-3&&x<o[0]+o[2]+3&&y>o[1]-3&&y<o[1]+o[3]+3)||ROADS.some(r=>r.slice(1).some((q,j)=>dseg([x,y],r[j],q)<5.5)))continue;
+ const [a,b]=P(x,y),s=.8+rnd()*.5;if(rnd()<.4){dyn.push([x+y,palm(x,y,s)]);continue}
+ dyn.push([x+y,`<g><line x1="${a}" y1="${b}" x2="${a}" y2="${b-12*s}" stroke="#6b4a2f" stroke-width="2.5"/><circle cx="${a}" cy="${b-18*s}" r="${8*s}" fill="var(--t1)"/><circle cx="${a-2}" cy="${b-20*s}" r="${5*s}" fill="var(--t2)"/></g>`])}
+dyn.sort((a,b)=>a[0]-b[0]);world.innerHTML=g+dyn.map(d=>d[1]).join('');
+// ---------- labels, list, filters ----------
+const $=id=>document.getElementById(id),stage=$('stage'),labels=$('labels'),list=$('list');
+let cat='all',qv='',sel=null,W,H,raf;
+PLACES.forEach(pl=>{const i=info[pl.id],p=P(i.cx,i.cy,i.top+2);i.lx=p[0];i.ly=p[1];i.mid=P(i.cx,i.cy,i.top/2);
+ const el=document.createElement('button');el.className='lbl';el.style.setProperty('--c',C[pl.c][1]);el.innerHTML=`<i></i>${pl.n}`;el.onclick=()=>select(pl.id);el.dataset.id=pl.id;labels.appendChild(el);i.el=el});
+$('chips').innerHTML=[['all','All'],...Object.entries(C).map(([k,v])=>[k,v[0]])].map(([k,n])=>`<button class="chip" data-k="${k}" aria-pressed="${k=='all'}">${n}</button>`).join('');
+$('chips').onclick=e=>{const k=e.target.dataset.k;if(!k)return;cat=k;[...$('chips').children].forEach(c=>c.setAttribute('aria-pressed',c.dataset.k==k));refresh()};
+$('q').oninput=e=>{qv=e.target.value.toLowerCase();refresh()};
+function refresh(){const vis=PLACES.filter(p=>(cat=='all'||p.c==cat)&&p.n.toLowerCase().includes(qv));
+ list.innerHTML=vis.map(p=>`<button class="it${p.id==sel?' on':''}" data-id="${p.id}" style="--c:${C[p.c][1]}"><i></i>${p.n}<small>${C[p.c][0]}</small></button>`).join('')||'<p style="color:var(--muted);margin:8px">No places match. Try another search.</p>';
+ PLACES.forEach(p=>info[p.id].el.classList.toggle('off',!vis.includes(p)))}
+list.onclick=e=>{const b=e.target.closest('[data-id]');if(b)select(b.dataset.id)};
+// ---------- camera ----------
+const cam={x:0,y:340,z:1};let home;
+function apply(){world.setAttribute('transform',`translate(${W/2-cam.x*cam.z} ${H/2-cam.y*cam.z}) scale(${cam.z})`);
+ PLACES.forEach(p=>{const i=info[p.id];i.el.style.transform=`translate(${W/2+(i.lx-cam.x)*cam.z}px,${H/2+(i.ly-cam.y)*cam.z}px) translate(-50%,-100%)`})}
+function size(){W=innerWidth;H=innerHeight;home=Math.min(W/1300,H/760);if(!sel){cam.z=home}apply()}
+function fly(tx,ty,tz,ms=1200){cancelAnimationFrame(raf);const s={...cam},t0=performance.now(),reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+ const step=t=>{const k=reduce?1:Math.min(1,(t-t0)/ms),e=k<.5?4*k*k*k:1-Math.pow(-2*k+2,3)/2;
+  cam.x=s.x+(tx-s.x)*e;cam.y=s.y+(ty-s.y)*e;cam.z=s.z*Math.pow(tz/s.z,e)*(1-.12*Math.sin(Math.PI*k));apply();if(k<1)raf=requestAnimationFrame(step)};raf=requestAnimationFrame(step)}
+function select(id){sel=id;const pl=PLACES.find(p=>p.id==id),i=info[id];
+ document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));
+ document.querySelectorAll(`#world [data-id=${id}]`).forEach(e=>e.classList.add('sel'));
+ Object.values(info).forEach(v=>v.el.classList.remove('on'));i.el.classList.add('on');
+ $('cn').textContent=pl.n;$('cd').textContent=pl.d;$('ct').style.setProperty('--c',C[pl.c][1]);$('ct').lastChild.textContent=C[pl.c][0];
+ $('card').classList.add('show');document.body.classList.add('has');refresh();
+ fly(i.mid[0],i.mid[1],home*(pl.flat?2.2:2.8))}
+function reset(){sel=null;document.querySelectorAll('.sel').forEach(e=>e.classList.remove('sel'));Object.values(info).forEach(v=>v.el.classList.remove('on'));
+ $('card').classList.remove('show');document.body.classList.remove('has');refresh();fly(0,340,home)}
+$('back').onclick=$('home').onclick=reset;addEventListener('keydown',e=>{if(e.key=='Escape')reset()});
+const zoom=(f,mx=W/2,my=H/2)=>{const nz=Math.max(home*.6,Math.min(home*6,cam.z*f)),wx=cam.x+(mx-W/2)/cam.z,wy=cam.y+(my-H/2)/cam.z;cam.z=nz;cam.x=wx-(mx-W/2)/nz;cam.y=wy-(my-H/2)/nz;apply()};
+$('zi').onclick=()=>{cancelAnimationFrame(raf);zoom(1.3)};$('zo').onclick=()=>{cancelAnimationFrame(raf);zoom(1/1.3)};
+stage.addEventListener('wheel',e=>{e.preventDefault();cancelAnimationFrame(raf);zoom(Math.exp(-e.deltaY*.0015),e.clientX,e.clientY)},{passive:false});
+let drag=null,moved=false;
+stage.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y};moved=false});
+addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>5){if(!moved)cancelAnimationFrame(raf);moved=true}if(moved){cam.x=drag.cx-dx/cam.z;cam.y=drag.cy-dy/cam.z;apply()}});
+addEventListener('pointerup',()=>drag=null);
+const svg=$('svg');
+svg.addEventListener('click',e=>{if(moved){moved=false;return}const t=e.target.closest('[data-id]');if(t)select(t.dataset.id)});
+svg.addEventListener('mouseover',e=>{const t=e.target.closest('[data-id]'),id=t&&t.dataset.id;document.querySelectorAll('#world .hl').forEach(n=>n.classList.remove('hl'));if(id)document.querySelectorAll(`#world [data-id=${id}]`).forEach(n=>n.classList.add('hl'))});
+addEventListener('resize',size);size();refresh();
+</script></body></html>
