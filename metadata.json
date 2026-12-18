@@ -1,6 +1,8 @@
 {
-  "name": "RSET Campus Explorer",
-  "description": "Interactive 3D map of the Rajagiri School of Engineering & Technology campus in Kochi with architectural detail, search, category filters, and smooth camera navigation.",
+  "name": "Remix RSET WayFinder - An In-Campus Navigation System",
+  "description": "Interactive 2.5D campus map and optimal pathway navigator for Rajagiri School of Engineering \u0026 Technology (RSET), Rajagiri Valley, Kakkanad.\nDeveloped by Team Tricore\nTeam : Bennit Joy, Cris Augusty, Austin Victor",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
