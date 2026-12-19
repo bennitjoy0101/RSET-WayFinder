@@ -20,6 +20,7 @@ export interface BlenderCampusSceneHandle {
   flyToPreset: (presetId: CameraPreset['id']) => void;
   enterThroughGate: () => void;
   enterBuildingFast: (placeId: string) => void;
+  focusOnPosition: (x: number, z: number) => void;
   zoomBy: (factor: number) => void;
 }
 
@@ -32,6 +33,8 @@ interface BlenderCampusSceneProps {
   routePoints: [number, number, number][] | null;
   pdrWorldPos?: [number, number, number] | null;
   pdrHeadingDeg?: number;
+  userGpsPos?: { x: number; z: number; accuracyM?: number } | null;
+  gpsDetectedPlaceId?: string | null;
   onSelectPlace: (placeId: string) => void;
 }
 
@@ -124,6 +127,8 @@ export const BlenderCampusScene = memo(
         routePoints,
         pdrWorldPos = null,
         pdrHeadingDeg = 0,
+        userGpsPos = null,
+        gpsDetectedPlaceId = null,
         onSelectPlace,
       },
       ref
@@ -131,6 +136,7 @@ export const BlenderCampusScene = memo(
       const containerRef = useRef<HTMLDivElement>(null);
       const labelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
       const gridLabelRefs = useRef<Record<string, HTMLSpanElement | null>>({});
+      const userGpsLabelRef = useRef<HTMLDivElement | null>(null);
       const coordReadoutRef = useRef<HTMLDivElement>(null);
 
       const onSelectRef = useRef(onSelectPlace);
@@ -158,6 +164,8 @@ export const BlenderCampusScene = memo(
         flySequence: (stops: FlightStop[]) => void;
         zoomBy: (factor: number) => void;
         updateSelectionRing: (placeId: string | null) => void;
+        updateGpsHighlightRing: (placeId: string | null) => void;
+        updateUserGpsMarker: (pos: { x: number; z: number; accuracyM?: number } | null) => void;
         updateRoute: (points: [number, number, number][] | null) => void;
         updatePdrMarker: (pos: [number, number, number] | null, headingDeg: number) => void;
         setGridVisible: (visible: boolean) => void;
@@ -218,6 +226,12 @@ export const BlenderCampusScene = memo(
               );
             }
             apiRef.current.flyTo(TMP_POS, TMP_TARGET, `place:${placeId}`, 0.42);
+          },
+          focusOnPosition: (x: number, z: number) => {
+            if (!apiRef.current) return;
+            TMP_TARGET.set(x, 1.4, z);
+            TMP_POS.set(x + 9, 13.5, z + 12);
+            apiRef.current.flyTo(TMP_POS, TMP_TARGET);
           },
           zoomBy: (factor: number) => {
             apiRef.current?.zoomBy(factor);
@@ -333,6 +347,73 @@ export const BlenderCampusScene = memo(
         selectionRing.visible = false;
         selectionRing.position.y = 0.22;
         scene.add(selectionRing);
+
+        // GPS-detected building highlight ring (emerald, independent of manual selection)
+        const gpsHighlightMat = new THREE.MeshBasicMaterial({
+          color: 0x10b981,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const gpsHighlightRing = new THREE.Mesh(ringGeo, gpsHighlightMat);
+        gpsHighlightRing.visible = false;
+        gpsHighlightRing.position.y = 0.26;
+        scene.add(gpsHighlightRing);
+
+        // Live GPS user standing position marker + accuracy halo
+        const gpsUserGroup = new THREE.Group();
+        gpsUserGroup.visible = false;
+        const gpsAccGeo = new THREE.CircleGeometry(1, 36);
+        gpsAccGeo.rotateX(-Math.PI / 2);
+        const gpsAccMat = new THREE.MeshBasicMaterial({
+          color: 0x10b981,
+          transparent: true,
+          opacity: 0.18,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const gpsAccCircle = new THREE.Mesh(gpsAccGeo, gpsAccMat);
+        gpsAccCircle.position.y = 0.2;
+        gpsUserGroup.add(gpsAccCircle);
+
+        const gpsOuterGeo = new THREE.RingGeometry(0.62, 0.92, 32);
+        gpsOuterGeo.rotateX(-Math.PI / 2);
+        const gpsOuterMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.95,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const gpsOuterRing = new THREE.Mesh(gpsOuterGeo, gpsOuterMat);
+        gpsOuterRing.position.y = 0.28;
+        gpsUserGroup.add(gpsOuterRing);
+
+        const gpsStemGeo = new THREE.CylinderGeometry(0.11, 0.16, 2.35, 10);
+        const gpsStemMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          emissive: 0x10b981,
+          emissiveIntensity: 0.35,
+          roughness: 0.25,
+        });
+        const gpsStemMesh = new THREE.Mesh(gpsStemGeo, gpsStemMat);
+        gpsStemMesh.position.y = 1.45;
+        gpsStemMesh.castShadow = true;
+        gpsUserGroup.add(gpsStemMesh);
+
+        const gpsPinGeo = new THREE.SphereGeometry(0.68, 18, 16);
+        const gpsPinMat = new THREE.MeshStandardMaterial({
+          color: 0x10b981,
+          emissive: 0x059669,
+          emissiveIntensity: 1.25,
+          roughness: 0.18,
+        });
+        const gpsPinMesh = new THREE.Mesh(gpsPinGeo, gpsPinMat);
+        gpsPinMesh.position.y = 2.85;
+        gpsPinMesh.castShadow = true;
+        gpsUserGroup.add(gpsPinMesh);
+        scene.add(gpsUserGroup);
 
         // Route group & materials
         const routeGroup = new THREE.Group();
@@ -722,6 +803,29 @@ export const BlenderCampusScene = memo(
             }
           }
 
+          // Project "You are here" badge above dropped live GPS pin
+          const userGpsEl = userGpsLabelRef.current;
+          if (userGpsEl) {
+            if (!gpsUserGroup.visible || !hasEnteredRef.current) {
+              userGpsEl.style.opacity = '0';
+            } else {
+              PROJ_VEC.set(gpsUserGroup.position.x, 4.15, gpsUserGroup.position.z);
+              PROJ_VEC.project(camera);
+              if (PROJ_VEC.z > 1 || PROJ_VEC.z < -1) {
+                userGpsEl.style.opacity = '0';
+              } else {
+                const sx = (PROJ_VEC.x * 0.5 + 0.5) * w;
+                const sy = (-PROJ_VEC.y * 0.5 + 0.5) * h;
+                if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) {
+                  userGpsEl.style.opacity = '0';
+                } else {
+                  userGpsEl.style.opacity = '1';
+                  userGpsEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+                }
+              }
+            }
+          }
+
           const showAxisBadges = showGridRef.current && hasEnteredRef.current;
           if (!showAxisBadges) {
             if (!gridWasHidden) {
@@ -1049,6 +1153,49 @@ export const BlenderCampusScene = memo(
             selectionRing.visible = true;
             requestRender();
           },
+          updateGpsHighlightRing: (placeId) => {
+            if (!placeId) {
+              gpsHighlightRing.visible = false;
+              requestRender();
+              return;
+            }
+            const place = CAMPUS_PLACES.find((p) => p.id === placeId);
+            if (!place) {
+              gpsHighlightRing.visible = false;
+              requestRender();
+              return;
+            }
+            const [wx, wz] = place.worldCenter;
+            const scale =
+              place.id === 'main'
+                ? 11.8
+                : place.id === 'ke' || place.id === 'mba'
+                  ? 15.6
+                  : place.id === 'cricket' || place.id === 'football'
+                    ? 12.8
+                    : place.id === 'chaya-peddika'
+                      ? 3.8
+                      : 9.8;
+            gpsHighlightRing.position.set(wx, 0.26, wz);
+            gpsHighlightRing.scale.set(scale, 1, scale);
+            gpsHighlightRing.visible = true;
+            requestRender();
+          },
+          updateUserGpsMarker: (pos) => {
+            if (!pos) {
+              gpsUserGroup.visible = false;
+              requestRender();
+              return;
+            }
+            gpsUserGroup.visible = true;
+            gpsUserGroup.position.set(pos.x, 0, pos.z);
+            const accUnits =
+              typeof pos.accuracyM === 'number' && Number.isFinite(pos.accuracyM)
+                ? THREE.MathUtils.clamp(pos.accuracyM / 3.6, 1.4, 9)
+                : 2.2;
+            gpsAccCircle.scale.set(accUnits, 1, accUnits);
+            requestRender();
+          },
           updateRoute: (points) => {
             while (routeGroup.children.length > 0) {
               const child = routeGroup.children[0] as THREE.Mesh;
@@ -1178,6 +1325,15 @@ export const BlenderCampusScene = memo(
           palette.dispose();
           ringGeo.dispose();
           ringMat.dispose();
+          gpsHighlightMat.dispose();
+          gpsAccGeo.dispose();
+          gpsAccMat.dispose();
+          gpsOuterGeo.dispose();
+          gpsOuterMat.dispose();
+          gpsStemGeo.dispose();
+          gpsStemMat.dispose();
+          gpsPinGeo.dispose();
+          gpsPinMat.dispose();
 
           while (routeGroup.children.length > 0) {
             const child = routeGroup.children[0] as THREE.Mesh;
@@ -1222,6 +1378,14 @@ export const BlenderCampusScene = memo(
       useEffect(() => {
         apiRef.current?.updatePdrMarker(pdrWorldPos, pdrHeadingDeg);
       }, [pdrWorldPos, pdrHeadingDeg]);
+
+      useEffect(() => {
+        apiRef.current?.updateUserGpsMarker(userGpsPos);
+      }, [userGpsPos]);
+
+      useEffect(() => {
+        apiRef.current?.updateGpsHighlightRing(gpsDetectedPlaceId);
+      }, [gpsDetectedPlaceId]);
 
       useEffect(() => {
         apiRef.current?.requestRender();
@@ -1300,6 +1464,17 @@ export const BlenderCampusScene = memo(
                 </button>
               );
             })}
+          </div>
+
+          {/* Projected live GPS "You are here" badge */}
+          <div className="pointer-events-none fixed inset-0 overflow-hidden z-12">
+            <div
+              ref={userGpsLabelRef}
+              className="absolute left-0 top-0 will-change-transform px-2.5 py-1 rounded-full bg-emerald-500 text-slate-950 text-[11px] font-bold whitespace-nowrap shadow-xl border-2 border-white"
+              style={{ opacity: 0 }}
+            >
+              You are here
+            </div>
           </div>
         </div>
       );

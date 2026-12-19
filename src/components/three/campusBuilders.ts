@@ -738,7 +738,8 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
     )
   );
 
-  // Southeast Porte-Cochere & Clerestory Tower
+  // Swapped: Porte-Cochere & Clerestory Tower moved to SW corner (X0 Y17) facing outward
+  const seTurretGroup = new THREE.Group();
   const seW = 7.8;
   const seD = 7.4;
   const seFloorH = 2.22;
@@ -754,8 +755,7 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
     },
     palette
   );
-  seTower.position.set(7.6, 0, 7);
-  group.add(seTower);
+  seTurretGroup.add(seTower);
 
   const sePorchFront = buildAcademicWing(
     {
@@ -768,14 +768,14 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
     },
     palette
   );
-  sePorchFront.position.set(5.4, 0, 11.1);
-  group.add(sePorchFront);
+  sePorchFront.position.set(-2.2, 0, 4.1);
+  seTurretGroup.add(sePorchFront);
   const sePorchFrontRoof = buildHippedRoof(
     { w: 3.4, d: 1.5, baseY: 4 * seFloorH, roofH: 1.55, overhang: 0.4 },
     palette
   );
-  sePorchFrontRoof.position.set(5.4, 0, 11.1);
-  group.add(sePorchFrontRoof);
+  sePorchFrontRoof.position.set(-2.2, 0, 4.1);
+  seTurretGroup.add(sePorchFrontRoof);
 
   const sePorchSide = buildAcademicWing(
     {
@@ -788,14 +788,14 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
     },
     palette
   );
-  sePorchSide.position.set(11.9, 0, 5.2);
-  group.add(sePorchSide);
+  sePorchSide.position.set(4.3, 0, -1.8);
+  seTurretGroup.add(sePorchSide);
   const sePorchSideRoof = buildHippedRoof(
     { w: 1.5, d: 3.6, baseY: 4 * seFloorH, roofH: 1.55, overhang: 0.4 },
     palette
   );
-  sePorchSideRoof.position.set(11.9, 0, 5.2);
-  group.add(sePorchSideRoof);
+  sePorchSideRoof.position.set(4.3, 0, -1.8);
+  seTurretGroup.add(sePorchSideRoof);
 
   const seClerestoryRoof = buildHippedRoof(
     {
@@ -809,10 +809,40 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
     },
     palette
   );
-  seClerestoryRoof.position.set(7.6, 0, 7);
-  group.add(seClerestoryRoof);
+  seTurretGroup.add(seClerestoryRoof);
 
-  // Southwest Wing + Blue Octagonal Skylight Dome
+  // Move forecourt paver square & circular planter with the swapped porte-cochere turret
+  const forecourt = new THREE.Mesh(
+    new THREE.BoxGeometry(9.8, 0.08, 9.6),
+    palette.brickPaver
+  );
+  forecourt.position.set(1.8, 0.04, 1.8);
+  forecourt.receiveShadow = true;
+  seTurretGroup.add(forecourt);
+
+  const planterRim = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.75, 1.85, 0.18, 24),
+    palette.plinthStone
+  );
+  planterRim.position.set(3, 0.09, 3.6);
+  planterRim.receiveShadow = true;
+  planterRim.castShadow = true;
+  seTurretGroup.add(planterRim);
+
+  const planterTurf = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.55, 1.55, 0.2, 24),
+    palette.grassField
+  );
+  planterTurf.position.set(3, 0.11, 3.6);
+  planterTurf.receiveShadow = true;
+  seTurretGroup.add(planterTurf);
+
+  seTurretGroup.position.set(-7.6, 0, 7);
+  seTurretGroup.rotation.y = -Math.PI / 2;
+  group.add(seTurretGroup);
+
+  // Swapped: Wing + Blue Octagonal Skylight Dome moved to SE corner (X10 Y10) facing outward
+  const swTurretGroup = new THREE.Group();
   const swWing = buildAcademicWing(
     {
       w: 7.4,
@@ -820,44 +850,44 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
       floors: 4,
       floorH,
       windowFaces: { front: true, back: false, left: true, right: true },
-      miniGables: { front: true, left: true },
+      miniGables: { front: true, right: true },
     },
     palette
   );
-  swWing.position.set(-7.6, 0, 6.8);
-  group.add(swWing);
+  swTurretGroup.add(swWing);
 
   const swRoof = buildHippedRoof(
     { w: 7.4, d: 7, baseY: totalH, roofH: 1.55, overhang: 0.55, hasGabletVents: false },
     palette
   );
-  swRoof.position.set(-7.6, 0, 6.8);
-  group.add(swRoof);
+  swTurretGroup.add(swRoof);
 
   const skylightBase = new THREE.Mesh(
     new THREE.CylinderGeometry(2.35, 2.7, 0.45, 8),
     palette.stuccoCream
   );
-  skylightBase.position.set(-7.6, 9.55, 6.8);
+  skylightBase.position.set(0, 9.55, 0);
   skylightBase.castShadow = true;
-  group.add(skylightBase);
+  swTurretGroup.add(skylightBase);
 
   const skylightDome = new THREE.Mesh(
     new THREE.CylinderGeometry(0.45, 2.25, 0.85, 8),
     palette.skylightBlue
   );
-  skylightDome.position.set(-7.6, 10.15, 6.8);
+  skylightDome.position.set(0, 10.15, 0);
   skylightDome.castShadow = true;
-  group.add(skylightDome);
+  swTurretGroup.add(skylightDome);
 
   for (let i = 0; i < 8; i++) {
     const angle = (i * Math.PI) / 4;
     const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 2.05), palette.whiteTrim);
-    rib.position.set(-7.6 + Math.sin(angle) * 1.15, 10.15, 6.8 + Math.cos(angle) * 1.15);
+    rib.position.set(Math.sin(angle) * 1.15, 10.15, Math.cos(angle) * 1.15);
     rib.rotation.y = angle;
     rib.rotation.x = -0.38;
-    group.add(rib);
+    swTurretGroup.add(rib);
   }
+  swTurretGroup.position.set(7.6, 0, 6.8);
+  group.add(swTurretGroup);
 
   // Twin Rear Light-well Wings
   const nwLightWell = buildCourtyardQuadBlock(
@@ -967,31 +997,6 @@ function buildMainBuilding(palette: CampusMaterialPalette): THREE.Group {
   );
   booth.position.set(13.6, 0, 2.2);
   group.add(booth);
-
-  const forecourt = new THREE.Mesh(
-    new THREE.BoxGeometry(12.2, 0.08, 9.6),
-    palette.brickPaver
-  );
-  forecourt.position.set(10.6, 0.04, 8.8);
-  forecourt.receiveShadow = true;
-  group.add(forecourt);
-
-  const planterRim = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.75, 1.85, 0.18, 24),
-    palette.plinthStone
-  );
-  planterRim.position.set(10.6, 0.09, 10.6);
-  planterRim.receiveShadow = true;
-  planterRim.castShadow = true;
-  group.add(planterRim);
-
-  const planterTurf = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.55, 1.55, 0.2, 24),
-    palette.grassField
-  );
-  planterTurf.position.set(10.6, 0.11, 10.6);
-  planterTurf.receiveShadow = true;
-  group.add(planterTurf);
 
   group.rotation.y = 0.55;
   group.scale.setScalar(0.66);
@@ -2659,9 +2664,9 @@ export function buildCampusSceneEnvironment(
   (
     [
       [
-        [23, 21.5],
-        [15, 18.5],
-        [10, 14],
+        [3, 24.5],
+        [1.6, 21],
+        [0, 17],
       ],
       [
         [18.5, -3.8],

@@ -1,9 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  Flag,
   Layers,
+  LocateFixed,
   Maximize2,
   Navigation,
   RotateCcw,
@@ -11,6 +14,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { FloorRoomBox, getBuildingFloorPlan } from '../data/floorPlans';
+import { computePdrNavigationPlan, findNavEndpointById } from '../utils/pdrNavigator';
 
 export interface MainFloorItem {
   floor: 0 | 1 | 2 | 3;
@@ -51,8 +56,11 @@ export const MAIN_BUILDING_FLOORS: MainFloorItem[] = [
 ];
 
 interface MainBuildingFloorsModalProps {
+  initialSrcId?: string;
+  initialDstId?: string;
   onClose: () => void;
   onNavigateFloor: (floor: number) => void;
+  onStartNavigation: (srcId: string, dstId: string) => void;
 }
 
 function GroundFloorBlueprintSvg({ className = '' }: { className?: string }) {
@@ -361,26 +369,106 @@ function GroundFloorBlueprintSvg({ className = '' }: { className?: string }) {
 }
 
 export const MainBuildingFloorsModal: React.FC<MainBuildingFloorsModalProps> = ({
+  initialSrcId = '',
+  initialDstId = '',
   onClose,
   onNavigateFloor,
+  onStartNavigation,
 }) => {
   const [enlargedFloor, setEnlargedFloor] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const dragRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+  }>({
     active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
     lastX: 0,
     lastY: 0,
   });
+
+  // Source / Destination selection directly on the enlarged floor map
+  const [srcId, setSrcId] = useState<string>(initialSrcId);
+  const [dstId, setDstId] = useState<string>(initialDstId);
+  const [srcBoxKey, setSrcBoxKey] = useState<string | null>(null);
+  const [dstBoxKey, setDstBoxKey] = useState<string | null>(null);
+  const [pickTarget, setPickTarget] = useState<'source' | 'destination'>(
+    initialSrcId && !initialDstId ? 'destination' : 'source'
+  );
+  const [hoveredRoom, setHoveredRoom] = useState<FloorRoomBox | null>(null);
 
   const activeItem =
     enlargedFloor !== null
       ? MAIN_BUILDING_FLOORS.find((f) => f.floor === enlargedFloor) ?? null
       : null;
 
+  const activePlan = useMemo(
+    () => (enlargedFloor !== null ? getBuildingFloorPlan('b_main', enlargedFloor) : null),
+    [enlargedFloor]
+  );
+
+  const srcEndpoint = useMemo(() => (srcId ? findNavEndpointById(srcId) : null), [srcId]);
+  const dstEndpoint = useMemo(() => (dstId ? findNavEndpointById(dstId) : null), [dstId]);
+
+  const previewPlan = useMemo(
+    () =>
+      srcEndpoint && dstEndpoint && srcEndpoint.id !== dstEndpoint.id
+        ? computePdrNavigationPlan(srcEndpoint, dstEndpoint)
+        : null,
+    [srcEndpoint, dstEndpoint]
+  );
+
+  const activeFloorRouteSegs = useMemo(() => {
+    if (!previewPlan || enlargedFloor === null) return [];
+    return previewPlan.indoorSegments.filter(
+      (s) => s.buildingId === 'b_main' && s.floor === enlargedFloor
+    );
+  }, [previewPlan, enlargedFloor]);
+
+  const activeFloorStairHint = useMemo(() => {
+    if (!previewPlan || enlargedFloor === null) return null;
+    const stairSeg = previewPlan.segments.find(
+      (s) =>
+        s.kind === 'stair-climb' &&
+        s.buildingId === 'b_main' &&
+        s.fromFloor === enlargedFloor
+    );
+    if (!stairSeg || stairSeg.kind !== 'stair-climb') return null;
+    return {
+      x: stairSeg.x,
+      y: stairSeg.y,
+      label: stairSeg.toFloor > stairSeg.fromFloor ? `↑ To ${stairSeg.toFloor}F` : `↓ To ${stairSeg.toFloor === 0 ? 'GF' : `${stairSeg.toFloor}F`}`,
+      targetFloor: stairSeg.toFloor,
+    };
+  }, [previewPlan, enlargedFloor]);
+
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setHoveredRoom(null);
+  }, [enlargedFloor]);
+
+  useEffect(() => {
+    if (enlargedFloor === null) return;
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      setStageSize({ w: Math.max(0, rect.width - 24), h: Math.max(0, rect.height - 24) });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [enlargedFloor]);
 
   useEffect(() => {
@@ -411,6 +499,69 @@ export const MainBuildingFloorsModal: React.FC<MainBuildingFloorsModalProps> = (
       if (next === 1) setPan({ x: 0, y: 0 });
       return next;
     });
+  };
+
+  const handleRoomPick = (room: FloorRoomBox) => {
+    if (!activePlan || room.kind === 'courtyard') return;
+    const epId = room.roomId
+      ? findNavEndpointById(`room:${room.roomId}`)?.id ?? `floor:b_main:${activePlan.floor}`
+      : `floor:b_main:${activePlan.floor}`;
+    const boxKey = `${activePlan.floor}:${room.id}`;
+
+    if (pickTarget === 'source') {
+      setSrcId(epId);
+      setSrcBoxKey(boxKey);
+      if (dstId === epId && dstBoxKey === boxKey) {
+        setDstId('');
+        setDstBoxKey(null);
+      }
+      setPickTarget('destination');
+    } else {
+      setDstId(epId);
+      setDstBoxKey(boxKey);
+      if (srcId === epId && srcBoxKey === boxKey) {
+        setSrcId('');
+        setSrcBoxKey(null);
+      }
+    }
+  };
+
+  const handleSwapEndpoints = () => {
+    setSrcId(dstId);
+    setDstId(srcId);
+    setSrcBoxKey(dstBoxKey);
+    setDstBoxKey(srcBoxKey);
+  };
+
+  const isRoomSource = (room: FloorRoomBox) => {
+    if (enlargedFloor === null || room.kind === 'courtyard') return false;
+    const boxKey = `${enlargedFloor}:${room.id}`;
+    if (srcBoxKey) return srcBoxKey === boxKey;
+    return Boolean(srcEndpoint?.roomId && srcEndpoint.floor === enlargedFloor && room.roomId === srcEndpoint.roomId);
+  };
+
+  const isRoomDest = (room: FloorRoomBox) => {
+    if (enlargedFloor === null || room.kind === 'courtyard') return false;
+    const boxKey = `${enlargedFloor}:${room.id}`;
+    if (dstBoxKey) return dstBoxKey === boxKey;
+    return Boolean(dstEndpoint?.roomId && dstEndpoint.floor === enlargedFloor && room.roomId === dstEndpoint.roomId);
+  };
+
+  const getRoomDisplayName = (epId: string, boxKey: string | null) => {
+    if (boxKey) {
+      const [flStr, roomIdPart] = boxKey.split(':');
+      const fl = Number(flStr);
+      const pl = getBuildingFloorPlan('b_main', fl);
+      const r = pl?.rooms.find((x) => x.id === roomIdPart);
+      if (r) {
+        return `${r.label} (${fl === 0 ? 'GF' : `${fl}F`})`;
+      }
+    }
+    const ep = epId ? findNavEndpointById(epId) : null;
+    if (!ep) return '';
+    return ep.floor !== null
+      ? `${ep.shortLabel} (${ep.floor === 0 ? 'GF' : `${ep.floor}F`})`
+      : ep.shortLabel;
   };
 
   return (
@@ -595,7 +746,7 @@ export const MainBuildingFloorsModal: React.FC<MainBuildingFloorsModalProps> = (
 
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => onClose()}
                 aria-label="Close floor maps"
                 className="h-9 w-9 flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 cursor-pointer"
               >
@@ -604,17 +755,161 @@ export const MainBuildingFloorsModal: React.FC<MainBuildingFloorsModalProps> = (
             </div>
           </div>
 
-          {/* Enlarged Canvas / Image Stage */}
+          {/* Direct Source & Destination Picker Bar inside Enlarged Map */}
+          <div className="flex flex-wrap items-center gap-2 px-3.5 sm:px-5 py-2.5 bg-slate-950/90 border-b border-white/10">
+            <button
+              type="button"
+              onClick={() => setPickTarget('source')}
+              className={`h-9 flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all cursor-pointer max-w-[260px] min-w-0 ${
+                pickTarget === 'source'
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/50'
+                  : srcId
+                    ? 'border-emerald-400/40 bg-slate-900 text-emerald-200 hover:border-emerald-400/70'
+                    : 'border-white/15 bg-slate-900 text-slate-300 hover:border-emerald-400/50'
+              }`}
+            >
+              <LocateFixed className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span className="text-emerald-300/90 shrink-0">From:</span>
+              <span className="truncate font-medium text-white">
+                {srcId ? getRoomDisplayName(srcId, srcBoxKey) : 'Click a room'}
+              </span>
+              {srcId && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Clear source"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSrcId('');
+                    setSrcBoxKey(null);
+                    setPickTarget('source');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation();
+                      setSrcId('');
+                      setSrcBoxKey(null);
+                      setPickTarget('source');
+                    }
+                  }}
+                  className="ml-0.5 p-0.5 rounded hover:bg-white/10 text-slate-300 hover:text-white shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSwapEndpoints}
+              disabled={!srcId && !dstId}
+              aria-label="Swap source and destination"
+              title="Swap source and destination"
+              className="h-9 w-9 flex items-center justify-center rounded-xl border border-white/12 bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-35 cursor-pointer shrink-0"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPickTarget('destination')}
+              className={`h-9 flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all cursor-pointer max-w-[260px] min-w-0 ${
+                pickTarget === 'destination'
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-100 ring-1 ring-amber-400/50'
+                  : dstId
+                    ? 'border-amber-400/40 bg-slate-900 text-amber-200 hover:border-amber-400/70'
+                    : 'border-white/15 bg-slate-900 text-slate-300 hover:border-amber-400/50'
+              }`}
+            >
+              <Flag className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+              <span className="text-amber-300/90 shrink-0">To:</span>
+              <span className="truncate font-medium text-white">
+                {dstId ? getRoomDisplayName(dstId, dstBoxKey) : 'Click a room'}
+              </span>
+              {dstId && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Clear destination"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDstId('');
+                    setDstBoxKey(null);
+                    setPickTarget('destination');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation();
+                      setDstId('');
+                      setDstBoxKey(null);
+                      setPickTarget('destination');
+                    }
+                  }}
+                  className="ml-0.5 p-0.5 rounded hover:bg-white/10 text-slate-300 hover:text-white shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </span>
+              )}
+            </button>
+
+            <div className="flex-1 min-w-[120px] flex items-center justify-end gap-2">
+              {previewPlan ? (
+                <>
+                  <span className="hidden md:inline text-xs font-mono-tabular text-sky-300 whitespace-nowrap">
+                    ~{previewPlan.totalDistanceM} m route
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onStartNavigation(srcId, dstId)}
+                    className="h-9 px-3.5 flex items-center gap-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-bold shadow-md shadow-sky-500/25 cursor-pointer whitespace-nowrap"
+                  >
+                    <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Start Navigation</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="hidden lg:inline text-[11px] text-slate-400 truncate">
+                    {pickTarget === 'source'
+                      ? 'Select a room on the map as Source'
+                      : 'Select a room on any floor (GF–3F) as Destination'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateFloor(activeItem.floor)}
+                    className="h-9 px-3 flex items-center gap-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/12 text-slate-100 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Navigation className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                    <span>Navigate Floor</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Enlarged Canvas / Image Stage */}
           <div
+            ref={stageRef}
             onWheel={handleWheel}
             onPointerDown={(e) => {
-              if (zoom <= 1) return;
-              dragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
+              dragRef.current = {
+                active: zoom > 1,
+                moved: false,
+                startX: e.clientX,
+                startY: e.clientY,
+                lastX: e.clientX,
+                lastY: e.clientY,
+              };
             }}
             onPointerMove={(e) => {
               if (!dragRef.current.active) return;
               const dx = e.clientX - dragRef.current.lastX;
               const dy = e.clientY - dragRef.current.lastY;
+              if (
+                Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 5
+              ) {
+                dragRef.current.moved = true;
+              }
               dragRef.current.lastX = e.clientX;
               dragRef.current.lastY = e.clientY;
               setPan((p) => ({ x: p.x + dx, y: p.y + dy }));
@@ -624,30 +919,226 @@ export const MainBuildingFloorsModal: React.FC<MainBuildingFloorsModalProps> = (
             }}
             onPointerLeave={() => {
               dragRef.current.active = false;
+              setHoveredRoom(null);
             }}
-            className={`relative flex-1 bg-[#06101c] overflow-hidden flex items-center justify-center p-2 sm:p-4 ${
+            className={`relative flex-1 bg-[#06101c] overflow-hidden flex items-center justify-center p-3 ${
               zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
             }`}
           >
             <div
-              className="w-full h-full flex items-center justify-center transition-transform duration-100 ease-out"
+              className="flex items-center justify-center transition-transform duration-100 ease-out"
               style={{
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
               }}
             >
-              {activeItem.imageSrc ? (
-                <img
-                  src={activeItem.imageSrc}
-                  alt={`${activeItem.title} floor map of RSET Main Building`}
-                  draggable={false}
-                  className="max-w-full max-h-full object-contain rounded-lg"
-                />
-              ) : (
-                <div className="w-full h-full max-w-5xl max-h-full flex items-center justify-center">
-                  <GroundFloorBlueprintSvg className="max-h-full max-w-full rounded-lg" />
-                </div>
-              )}
+              {(() => {
+                const ratio = activeItem.imageSrc ? 4 / 3 : 1024 / 720;
+                const availW = stageSize.w > 0 ? stageSize.w : 960;
+                const availH = stageSize.h > 0 ? stageSize.h : 640;
+                const fitW = Math.min(availW, availH * ratio);
+                const fitH = fitW / ratio;
+                return (
+                  <div
+                    className="relative shrink-0"
+                    style={{ width: `${Math.max(120, Math.floor(fitW))}px`, height: `${Math.max(90, Math.floor(fitH))}px` }}
+                  >
+                {activeItem.imageSrc ? (
+                  <img
+                    src={activeItem.imageSrc}
+                    alt={`${activeItem.title} floor map of RSET Main Building`}
+                    draggable={false}
+                    className="w-full h-full object-fill rounded-lg select-none"
+                  />
+                ) : (
+                  <GroundFloorBlueprintSvg className="w-full h-full rounded-lg" />
+                )}
+
+                {/* Interactive Room Hit Boxes & Live Route Preview Overlay */}
+                {activePlan && (
+                  <svg
+                    viewBox={`0 0 ${activePlan.widthM} ${activePlan.heightM}`}
+                    preserveAspectRatio="none"
+                    className="absolute inset-0 w-full h-full"
+                    aria-label={`Interactive room selector for ${activeItem.title}`}
+                  >
+                    {/* Clickable Rooms */}
+                    {activePlan.rooms
+                      .filter((r) => r.kind !== 'courtyard')
+                      .map((room) => {
+                        const isSrc = isRoomSource(room);
+                        const isDst = isRoomDest(room);
+                        const isHov = hoveredRoom?.id === room.id;
+                        const fill = isSrc
+                          ? 'rgba(16, 185, 129, 0.28)'
+                          : isDst
+                            ? 'rgba(245, 158, 11, 0.28)'
+                            : isHov
+                              ? pickTarget === 'source'
+                                ? 'rgba(52, 211, 153, 0.22)'
+                                : 'rgba(251, 191, 36, 0.22)'
+                              : 'rgba(255, 255, 255, 0.001)';
+                        const stroke = isSrc
+                          ? '#34d399'
+                          : isDst
+                            ? '#fbbf24'
+                            : isHov
+                              ? pickTarget === 'source'
+                                ? '#6ee7b7'
+                                : '#fde68a'
+                              : 'transparent';
+                        return (
+                          <g key={room.id}>
+                            <rect
+                              x={room.x}
+                              y={room.y}
+                              width={room.w}
+                              height={room.h}
+                              rx={0.5}
+                              fill={fill}
+                              stroke={stroke}
+                              strokeWidth={isSrc || isDst ? 0.55 : isHov ? 0.4 : 0}
+                              className="cursor-pointer transition-colors"
+                              onPointerEnter={() => setHoveredRoom(room)}
+                              onPointerLeave={() =>
+                                setHoveredRoom((curr) => (curr?.id === room.id ? null : curr))
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (dragRef.current.moved) return;
+                                handleRoomPick(room);
+                              }}
+                            >
+                              <title>
+                                {room.label}
+                                {room.sublabel ? ` · ${room.sublabel}` : ''} (Click to set as{' '}
+                                {pickTarget === 'source' ? 'Source' : 'Destination'})
+                              </title>
+                            </rect>
+
+                            {(isSrc || isDst) && (
+                              <g pointerEvents="none">
+                                <rect
+                                  x={room.x + room.w / 2 - 2.6}
+                                  y={Math.max(0.4, room.y + 0.35)}
+                                  width={5.2}
+                                  height={2.1}
+                                  rx={0.6}
+                                  fill={isSrc ? '#059669' : '#d97706'}
+                                  stroke="#ffffff"
+                                  strokeWidth={0.22}
+                                />
+                                <text
+                                  x={room.x + room.w / 2}
+                                  y={Math.max(0.4, room.y + 0.35) + 1.45}
+                                  textAnchor="middle"
+                                  fill="#ffffff"
+                                  fontSize={1.25}
+                                  fontWeight={800}
+                                  fontFamily="Plus Jakarta Sans, sans-serif"
+                                >
+                                  {isSrc && isDst ? 'START/END' : isSrc ? 'FROM' : 'TO'}
+                                </text>
+                              </g>
+                            )}
+                          </g>
+                        );
+                      })}
+
+                    {/* Preview PDR Route Path on Current Floor */}
+                    {activeFloorRouteSegs.map((seg, i) => {
+                      if (seg.pts.length < 2) return null;
+                      const d = seg.pts
+                        .map(([px, py], idx) => `${idx === 0 ? 'M' : 'L'} ${px} ${py}`)
+                        .join(' ');
+                      return (
+                        <g key={i} pointerEvents="none">
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="rgba(56, 189, 248, 0.38)"
+                            strokeWidth={1.35}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="#38bdf8"
+                            strokeWidth={0.55}
+                            strokeDasharray="1.4 1.0"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* Cross-Floor Stair Cue Badge */}
+                    {activeFloorStairHint && (
+                      <g
+                        className="cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEnlargedFloor(activeFloorStairHint.targetFloor);
+                        }}
+                      >
+                        <rect
+                          x={activeFloorStairHint.x - 4.2}
+                          y={activeFloorStairHint.y - 3.6}
+                          width={8.4}
+                          height={2.6}
+                          rx={0.7}
+                          fill="#0f172a"
+                          stroke="#fbbf24"
+                          strokeWidth={0.35}
+                        />
+                        <text
+                          x={activeFloorStairHint.x}
+                          y={activeFloorStairHint.y - 1.85}
+                          textAnchor="middle"
+                          fill="#fde68a"
+                          fontSize={1.35}
+                          fontWeight={700}
+                          fontFamily="Plus Jakarta Sans, sans-serif"
+                        >
+                          {activeFloorStairHint.label}
+                        </text>
+                      </g>
+                    )}
+                  </svg>
+                )}
+                  </div>
+                );
+              })()}
             </div>
+
+            {/* Hovered Room Tooltip */}
+            {hoveredRoom && (
+              <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/92 px-3 py-2 text-xs text-slate-100 shadow-xl">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    pickTarget === 'source' ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="font-bold text-white">{hoveredRoom.label}</span>
+                {hoveredRoom.sublabel && (
+                  <span className="text-slate-400">{hoveredRoom.sublabel}</span>
+                )}
+                <span className="text-slate-500" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={
+                    pickTarget === 'source'
+                      ? 'font-semibold text-emerald-300'
+                      : 'font-semibold text-amber-300'
+                  }
+                >
+                  Click to set {pickTarget === 'source' ? 'Source' : 'Destination'}
+                </span>
+              </div>
+            )}
 
             {/* Prev / Next Floor Quick Arrows */}
             {activeItem.floor > 0 && (
