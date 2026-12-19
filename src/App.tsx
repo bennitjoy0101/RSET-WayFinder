@@ -703,6 +703,9 @@ export default function App() {
     sceneRef.current?.flyToPreset(presetId);
   };
 
+  const navActiveRef = useRef(false);
+  navActiveRef.current = Boolean(pdrPlan || showFloorPlan || pendingEntryPlaceId);
+
   const applyGpsFix = useCallback(
     (pos: GeolocationPosition, focusCamera: boolean) => {
       const alignment = gpsAlignmentRef.current;
@@ -710,6 +713,12 @@ export default function App() {
       const { latitude, longitude, accuracy } = pos.coords;
       lastRawGpsRef.current = { lat: latitude, lng: longitude, accuracy };
       const mapped = gpsToMapPosition(latitude, longitude, alignment);
+
+      // Ignore noisy background GPS watch ticks while actively navigating or viewing a floor plan
+      // so real mobile GPS drift never resets srcId or closes the indoor floor view.
+      if (!focusCamera && navActiveRef.current) {
+        return;
+      }
 
       // If the user is outside the rendered campus bounds, do not drop an off-map pin
       if (!isPointInsideCampus(mapped)) {

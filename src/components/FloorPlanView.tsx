@@ -194,6 +194,31 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     });
   }, [plan.blueprintImageSrc]);
 
+  const drawStateRef = useRef({
+    atSkybridge,
+    atStaircase,
+    hoveredRoomId,
+    imgLoadTick,
+    indoorSegments,
+    panOffset,
+    pdrPos,
+    plan,
+    targetRoomId,
+    zoom,
+  });
+  drawStateRef.current = {
+    atSkybridge,
+    atStaircase,
+    hoveredRoomId,
+    imgLoadTick,
+    indoorSegments,
+    panOffset,
+    pdrPos,
+    plan,
+    targetRoomId,
+    zoom,
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -204,13 +229,31 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     let rafId = 0;
 
     const render = (ts: number) => {
+      const {
+        atSkybridge,
+        atStaircase,
+        hoveredRoomId,
+        indoorSegments,
+        panOffset,
+        pdrPos,
+        plan,
+        targetRoomId,
+        zoom,
+      } = drawStateRef.current;
+
       const rect = container.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
-      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(rect.width);
+      const h = Math.floor(rect.height);
+      if (w < 10 || h < 10) {
+        rafId = requestAnimationFrame(render);
+        return;
+      }
+      const targetW = Math.floor(w * dpr);
+      const targetH = Math.floor(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -738,7 +781,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [atSkybridge, atStaircase, hoveredRoomId, imgLoadTick, indoorSegments, panOffset, pdrPos, plan, targetRoomId, zoom]);
+  }, []);
 
   const hitTestPlan = (clientX: number, clientY: number) => {
     const container = containerRef.current;
@@ -759,7 +802,9 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     return { room, stair };
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     dragRef.current = {
       active: true,
       moved: false,
@@ -770,11 +815,11 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     };
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.lastX;
       const dy = e.clientY - dragRef.current.lastY;
-      if (Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 4) {
+      if (Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 6) {
         dragRef.current.moved = true;
       }
       dragRef.current.lastX = e.clientX;
@@ -783,13 +828,18 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
       return;
     }
 
-    const { room } = hitTestPlan(e.clientX, e.clientY);
-    setHoveredRoomId(room?.id ?? null);
+    if (e.pointerType === 'mouse') {
+      const { room } = hitTestPlan(e.clientX, e.clientY);
+      setHoveredRoomId(room?.id ?? null);
+    }
   };
 
-  const handleMouseUp = (e: React.MouseEvent) => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const wasClick = dragRef.current.active && !dragRef.current.moved;
     dragRef.current.active = false;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
     if (!wasClick) return;
 
     const { room, stair } = hitTestPlan(e.clientX, e.clientY);
@@ -822,10 +872,10 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
   return (
     <section
       aria-label={`${plan.buildingName} ${plan.floorLabel} 2D Floor Plan`}
-      className="fixed inset-3 sm:inset-4 z-25 flex flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950/96 shadow-2xl transition-all duration-200"
+      className="fixed inset-2 sm:inset-4 z-30 isolate flex flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950 shadow-2xl"
     >
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 px-4 py-2.5 bg-slate-900/95">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 sm:px-4 sm:py-2.5 bg-slate-900">
         <div className="min-w-0 flex flex-col">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-50 truncate">
             <span className="font-display">{plan.buildingName}</span>
@@ -932,21 +982,23 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
       {/* Interactive 2D Floor Plan Canvas */}
       <div
         ref={containerRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          dragRef.current.active = false;
+        }}
         onWheel={(e) => {
           e.preventDefault();
           const factor = e.deltaY < 0 ? 1.12 : 0.9;
           setZoom((z) => Math.max(0.7, Math.min(2.8, +(z * factor).toFixed(2))));
         }}
-        onMouseLeave={() => {
-          dragRef.current.active = false;
-          setHoveredRoomId(null);
+        onPointerLeave={() => {
+          if (!dragRef.current.active) setHoveredRoomId(null);
         }}
-        className={`relative flex-1 ${hoveredRoomId ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
+        className={`relative flex-1 min-h-0 overflow-hidden touch-none select-none ${hoveredRoomId ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
       >
-        <canvas ref={canvasRef} className="block h-full w-full" />
+        <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
 
         {/* Architectural Compass Rose (Top-Right) */}
         <div
@@ -1018,12 +1070,12 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
 
         {/* Arrived Destination Overlay */}
         {arrived && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-[2px] px-4">
+          <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/65 px-4">
             <div
               role="alertdialog"
               aria-live="assertive"
               aria-label="Destination reached"
-              className="flex flex-col items-center gap-3 rounded-2xl border border-emerald-400/50 bg-slate-900/95 px-7 py-6 text-center shadow-2xl max-w-sm w-full"
+              className="flex flex-col items-center gap-3 rounded-2xl border border-emerald-400/50 bg-slate-900 px-7 py-6 text-center shadow-2xl max-w-sm w-full"
             >
               <div className="grid h-12 w-12 place-items-center rounded-full bg-emerald-500/20 border border-emerald-400/50">
                 <CheckCircle2 className="h-7 w-7 text-emerald-400" aria-hidden="true" />
@@ -1049,7 +1101,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
       </div>
 
       {/* Bottom PDR Indoor Control & Legend Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-slate-900/92 px-4 py-2 text-xs">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-slate-900 px-3 py-2 sm:px-4 text-xs">
         <div className="flex items-center gap-3 text-slate-300 font-mono-tabular">
           <span>
             Steps <strong className="text-white">{stepsTaken}</strong>
