@@ -31,8 +31,11 @@ interface BlenderCampusSceneProps {
   showGrid: boolean;
   hasEntered: boolean;
   routePoints: [number, number, number][] | null;
+  routeKey?: string | null;
   pdrWorldPos?: [number, number, number] | null;
   pdrHeadingDeg?: number;
+  isNavigating?: boolean;
+  followPdr?: boolean;
   userGpsPos?: { x: number; z: number; accuracyM?: number } | null;
   gpsDetectedPlaceId?: string | null;
   onSelectPlace: (placeId: string) => void;
@@ -125,8 +128,11 @@ export const BlenderCampusScene = memo(
         showGrid,
         hasEntered,
         routePoints,
+        routeKey = null,
         pdrWorldPos = null,
         pdrHeadingDeg = 0,
+        isNavigating = false,
+        followPdr = false,
         userGpsPos = null,
         gpsDetectedPlaceId = null,
         onSelectPlace,
@@ -154,6 +160,14 @@ export const BlenderCampusScene = memo(
       const hasEnteredRef = useRef(hasEntered);
       hasEnteredRef.current = hasEntered;
 
+      const isNavigatingRef = useRef(isNavigating);
+      isNavigatingRef.current = isNavigating;
+
+      const followPdrRef = useRef(followPdr);
+      followPdrRef.current = followPdr;
+
+      const lastFramedRouteKeyRef = useRef<string | null>(null);
+
       const apiRef = useRef<{
         flyTo: (
           pos: THREE.Vector3,
@@ -166,8 +180,15 @@ export const BlenderCampusScene = memo(
         updateSelectionRing: (placeId: string | null) => void;
         updateGpsHighlightRing: (placeId: string | null) => void;
         updateUserGpsMarker: (pos: { x: number; z: number; accuracyM?: number } | null) => void;
-        updateRoute: (points: [number, number, number][] | null) => void;
-        updatePdrMarker: (pos: [number, number, number] | null, headingDeg: number) => void;
+        updateRoute: (
+          points: [number, number, number][] | null,
+          shouldReframe: boolean
+        ) => void;
+        updatePdrMarker: (
+          pos: [number, number, number] | null,
+          headingDeg: number,
+          followCamera: boolean
+        ) => void;
         setGridVisible: (visible: boolean) => void;
         requestRender: () => void;
       } | null>(null);
@@ -179,12 +200,21 @@ export const BlenderCampusScene = memo(
             const place = CAMPUS_PLACES.find((p) => p.id === placeId);
             if (!place || !apiRef.current) return;
             const [cx, cz] = place.worldCenter;
-            TMP_TARGET.set(cx, place.isFlat ? 0.5 : 3.2, cz);
-            TMP_POS.set(
-              cx + place.cameraOffset[0],
-              place.cameraOffset[1],
-              cz + place.cameraOffset[2]
-            );
+            if (placeId === 'main') {
+              TMP_TARGET.set(cx - 1.8, 2.8, cz + 7.2);
+              TMP_POS.set(
+                cx + place.cameraOffset[0],
+                place.cameraOffset[1],
+                cz + place.cameraOffset[2]
+              );
+            } else {
+              TMP_TARGET.set(cx, place.isFlat ? 0.5 : 3.2, cz);
+              TMP_POS.set(
+                cx + place.cameraOffset[0],
+                place.cameraOffset[1],
+                cz + place.cameraOffset[2]
+              );
+            }
             apiRef.current.flyTo(TMP_POS, TMP_TARGET, `place:${placeId}`);
           },
           flyToPreset: (presetId: CameraPreset['id']) => {
@@ -215,8 +245,8 @@ export const BlenderCampusScene = memo(
             if (!place || !apiRef.current) return;
             const [cx, cz] = place.worldCenter;
             if (placeId === 'main') {
-              TMP_TARGET.set(cx + 1.5, 2.8, cz + 1.5);
-              TMP_POS.set(cx + 8.5, 4.4, cz + 11.5);
+              TMP_TARGET.set(cx - 1.6, 2.6, cz + 7.2);
+              TMP_POS.set(cx + 2.4, 4.8, cz + 16.2);
             } else {
               TMP_TARGET.set(cx, place.isFlat ? 0.5 : 3.0, cz);
               TMP_POS.set(
@@ -283,13 +313,37 @@ export const BlenderCampusScene = memo(
 
         const width = container.clientWidth || window.innerWidth;
         const height = container.clientHeight || window.innerHeight;
+        const getIntroCameraFrame = (aspect: number) => {
+          if (aspect >= 1.1) {
+            return {
+              startPos: [31.6, 7.6, 62] as [number, number, number],
+              goalPos: [30, 5.8, 54.5] as [number, number, number],
+              target: [30, 3.2, 38] as [number, number, number],
+            };
+          }
+          const zoomOut = Math.min(2.7, Math.max(1.15, 1.22 / Math.max(aspect, 0.42)));
+          return {
+            startPos: [30 + 1.6, 6.4 + zoomOut * 1.15, 38 + 23.5 * zoomOut] as [
+              number,
+              number,
+              number,
+            ],
+            goalPos: [30, 5.2 + zoomOut * 1.05, 38 + 16.5 * zoomOut] as [
+              number,
+              number,
+              number,
+            ],
+            target: [30, 1.2, 38] as [number, number, number],
+          };
+        };
+        const introFrame = getIntroCameraFrame(width / height);
         const camera = new THREE.PerspectiveCamera(38, width / height, 0.5, 650);
-        camera.position.set(31.6, 7.6, 62);
+        camera.position.set(...introFrame.startPos);
 
         const prewarmCamera = camera.clone();
 
         const controls = new OrbitControls(camera, renderer.domElement);
-        controls.target.set(30, 3.2, 38);
+        controls.target.set(...introFrame.target);
         controls.enableDamping = !isSoftwareGl;
         controls.dampingFactor = 0.07;
         controls.minDistance = 12;
@@ -415,23 +469,49 @@ export const BlenderCampusScene = memo(
         gpsUserGroup.add(gpsPinMesh);
         scene.add(gpsUserGroup);
 
-        // Route group & materials
+        // Route group & high-contrast yellow path materials
         const routeGroup = new THREE.Group();
         scene.add(routeGroup);
 
-        const routeTubeMat = new THREE.MeshStandardMaterial({
-          color: 0x38bdf8,
-          emissive: 0x0284c7,
-          emissiveIntensity: 0.95,
-          roughness: 0.3,
-          metalness: 0.1,
+        const routeCasingMat = new THREE.MeshBasicMaterial({
+          color: 0x0f172a,
+          transparent: true,
+          opacity: 0.58,
+          depthWrite: false,
+          toneMapped: false,
         });
-        const routeBeadMat = new THREE.MeshStandardMaterial({
-          color: 0xe0f2fe,
-          emissive: 0x38bdf8,
-          emissiveIntensity: 1.1,
-          roughness: 0.25,
+        const routeTubeMat = new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          toneMapped: false,
         });
+        const routeArrowMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.96,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const chevronShape = new THREE.Shape();
+        chevronShape.moveTo(0, 0.52);
+        chevronShape.lineTo(0.46, -0.22);
+        chevronShape.lineTo(0.24, -0.34);
+        chevronShape.lineTo(0, 0.08);
+        chevronShape.lineTo(-0.24, -0.34);
+        chevronShape.lineTo(-0.46, -0.22);
+        chevronShape.closePath();
+        const routeArrowGeo = new THREE.ShapeGeometry(chevronShape);
+        routeArrowGeo.rotateX(-Math.PI / 2);
+
+        let activeRouteCurve: THREE.CatmullRomCurve3 | null = null;
+        let routeArrows: THREE.Mesh[] = [];
+        let routeArrowPhase = 0;
+        const routeArrowPt = new THREE.Vector3();
+        const routeArrowTan = new THREE.Vector3();
+        const prefersReducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
         const startPinMat = new THREE.MeshStandardMaterial({
           color: 0x22c55e,
           emissive: 0x16a34a,
@@ -445,43 +525,47 @@ export const BlenderCampusScene = memo(
           roughness: 0.3,
         });
 
-        // Live 3D PDR Pedestrian Marker & Heading Pointer
+        // Live 3D PDR Pedestrian Marker & Heading Pointer (moving emerald source marker)
         const pdrGroup = new THREE.Group();
         pdrGroup.visible = false;
-        const pdrRingGeo = new THREE.RingGeometry(0.65, 0.95, 32);
+        const pdrRingGeo = new THREE.RingGeometry(0.75, 1.1, 32);
         pdrRingGeo.rotateX(-Math.PI / 2);
         const pdrRingMat = new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
+          color: 0x22c55e,
           transparent: true,
-          opacity: 0.7,
+          opacity: 0.8,
           side: THREE.DoubleSide,
         });
         const pdrRing = new THREE.Mesh(pdrRingGeo, pdrRingMat);
-        pdrRing.position.y = 0.08;
+        pdrRing.position.y = 0.09;
         pdrGroup.add(pdrRing);
 
-        const pdrBodyGeo = new THREE.SphereGeometry(0.42, 16, 14);
+        const pdrBodyGeo = new THREE.SphereGeometry(0.46, 16, 14);
         const pdrBodyMat = new THREE.MeshStandardMaterial({
-          color: 0x38bdf8,
-          emissive: 0x0284c7,
-          emissiveIntensity: 1.1,
-          roughness: 0.2,
+          color: 0x22c55e,
+          emissive: 0x16a34a,
+          emissiveIntensity: 1.05,
+          roughness: 0.22,
         });
         const pdrBody = new THREE.Mesh(pdrBodyGeo, pdrBodyMat);
-        pdrBody.position.y = 0.72;
+        pdrBody.position.y = 0.78;
         pdrGroup.add(pdrBody);
 
         const pdrConeGeo = new THREE.ConeGeometry(0.32, 0.95, 12);
         pdrConeGeo.rotateX(-Math.PI / 2);
         const pdrConeMat = new THREE.MeshStandardMaterial({
           color: 0xfef08a,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 0.9,
+          emissive: 0xeab308,
+          emissiveIntensity: 0.95,
         });
         const pdrCone = new THREE.Mesh(pdrConeGeo, pdrConeMat);
-        pdrCone.position.set(0, 0.72, -0.78);
+        pdrCone.position.set(0, 0.78, -0.82);
         pdrGroup.add(pdrCone);
         scene.add(pdrGroup);
+
+        let lastPdrPos: THREE.Vector3 | null = null;
+        const followPending = new THREE.Vector3();
+        const followStepVec = new THREE.Vector3();
 
         // X/Y Coordinate Grid Overlay
         const gridGroup = new THREE.Group();
@@ -599,9 +683,9 @@ export const BlenderCampusScene = memo(
         let currentBlurFilter = '';
 
         FLIGHT_START_POS.copy(camera.position);
-        FLIGHT_GOAL_POS.set(30, 5.8, 54.5);
+        FLIGHT_GOAL_POS.set(...introFrame.goalPos);
         FLIGHT_START_TARGET.copy(controls.target);
-        FLIGHT_GOAL_TARGET.set(30, 3.2, 38);
+        FLIGHT_GOAL_TARGET.set(...introFrame.target);
         if (isAnimatingCamera) {
           controls.enabled = false;
         }
@@ -977,6 +1061,34 @@ export const BlenderCampusScene = memo(
               }
             }
 
+            if (!isAnimatingCamera && !isUserInteracting && followPending.lengthSq() > 0.0004) {
+              const k = Math.min(1, dt * 6.5);
+              followStepVec.copy(followPending).multiplyScalar(k);
+              camera.position.add(followStepVec);
+              controls.target.add(followStepVec);
+              followPending.sub(followStepVec);
+              needsAnother = true;
+            }
+
+            if (activeRouteCurve && routeArrows.length > 0) {
+              if (!prefersReducedMotion) {
+                routeArrowPhase = (routeArrowPhase + dt * 0.45) % 1;
+                needsAnother = true;
+              }
+              const count = routeArrows.length;
+              for (let i = 0; i < count; i++) {
+                const u = (i + routeArrowPhase) / count;
+                const arrow = routeArrows[i];
+                activeRouteCurve.getPointAt(u, routeArrowPt);
+                activeRouteCurve.getTangentAt(u, routeArrowTan);
+                arrow.position.set(routeArrowPt.x, routeArrowPt.y + 0.34, routeArrowPt.z);
+                arrow.rotation.y = Math.atan2(routeArrowTan.x, routeArrowTan.z);
+                const edgeFade = Math.min(1, u / 0.08, (1 - u) / 0.08);
+                const sc = 0.72 + 0.34 * edgeFade;
+                arrow.scale.set(sc, sc, sc);
+              }
+            }
+
             renderer.render(scene, camera);
             updateProjectedOverlays();
 
@@ -1002,6 +1114,7 @@ export const BlenderCampusScene = memo(
         };
         const handleControlStart = () => {
           isUserInteracting = true;
+          followPending.set(0, 0, 0);
           cancelCameraFlight();
           enterTravelQuality();
         };
@@ -1037,6 +1150,7 @@ export const BlenderCampusScene = memo(
 
         const onPointerUp = (e: PointerEvent) => {
           if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+          if (isNavigatingRef.current) return;
           const rect = renderer.domElement.getBoundingClientRect();
           pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
           pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -1068,6 +1182,10 @@ export const BlenderCampusScene = memo(
             coordReadoutRef.current.textContent = `X: ${HOVER_HIT.x.toFixed(1)}   Y: ${HOVER_HIT.z.toFixed(1)}`;
           }
 
+          if (isNavigatingRef.current) {
+            renderer.domElement.style.cursor = 'grab';
+            return;
+          }
           if (now - lastHoverCheck < 55) return;
           lastHoverCheck = now;
           const hits = raycaster.intersectObjects(placeGroups, true);
@@ -1089,6 +1207,16 @@ export const BlenderCampusScene = memo(
             camera.aspect = w / h;
             camera.updateProjectionMatrix();
             renderer.setSize(w, h);
+            if (!hasEnteredRef.current) {
+              const resizedIntro = getIntroCameraFrame(w / h);
+              FLIGHT_GOAL_POS.set(...resizedIntro.goalPos);
+              FLIGHT_GOAL_TARGET.set(...resizedIntro.target);
+              if (!isAnimatingCamera) {
+                camera.position.set(...resizedIntro.goalPos);
+                controls.target.set(...resizedIntro.target);
+                controls.update();
+              }
+            }
             requestRender();
           }
         };
@@ -1196,64 +1324,64 @@ export const BlenderCampusScene = memo(
             gpsAccCircle.scale.set(accUnits, 1, accUnits);
             requestRender();
           },
-          updateRoute: (points) => {
+          updateRoute: (points, shouldReframe) => {
             while (routeGroup.children.length > 0) {
               const child = routeGroup.children[0] as THREE.Mesh;
               routeGroup.remove(child);
-              if (child.geometry) child.geometry.dispose();
+              if (child.geometry && child.geometry !== routeArrowGeo) {
+                child.geometry.dispose();
+              }
             }
+            activeRouteCurve = null;
+            routeArrows = [];
 
             if (!points || points.length < 2) {
               requestRender();
               return;
             }
 
-            const curvePts = points.map(([x, y, z]) => new THREE.Vector3(x, y + 0.08, z));
-            const curve = new THREE.CatmullRomCurve3(curvePts, false, 'catmullrom', 0.18);
+            const curvePts = points.map(([x, y, z]) => new THREE.Vector3(x, y + 0.14, z));
+            const curve = new THREE.CatmullRomCurve3(curvePts, false, 'catmullrom', 0.14);
             const totalLen = curve.getLength();
+            if (totalLen < 0.25) {
+              requestRender();
+              return;
+            }
+
+            const tubularSegs = Math.max(20, Math.min(200, Math.round(totalLen * 3)));
+            const casingMesh = new THREE.Mesh(
+              new THREE.TubeGeometry(curve, tubularSegs, 0.36, 8, false),
+              routeCasingMat
+            );
+            casingMesh.position.y = -0.04;
+            routeGroup.add(casingMesh);
+
             const tubeMesh = new THREE.Mesh(
-              new THREE.TubeGeometry(
-                curve,
-                Math.max(24, Math.min(220, Math.round(totalLen * 3))),
-                0.22,
-                8,
-                false
-              ),
+              new THREE.TubeGeometry(curve, tubularSegs, 0.24, 8, false),
               routeTubeMat
             );
             routeGroup.add(tubeMesh);
 
-            const beadCount = Math.max(4, Math.floor(totalLen / 3));
-            const beadGeo = new THREE.SphereGeometry(0.28, 10, 8);
-            for (let i = 1; i < beadCount; i++) {
-              const pt = curve.getPointAt(i / beadCount);
-              const bead = new THREE.Mesh(beadGeo, routeBeadMat);
-              bead.position.set(pt.x, pt.y + 0.14, pt.z);
-              routeGroup.add(bead);
+            // Minimal running forward chevron arrows along the yellow path
+            const arrowCount = Math.max(2, Math.min(26, Math.floor(totalLen / 4.2)));
+            activeRouteCurve = curve;
+            for (let i = 0; i < arrowCount; i++) {
+              const u = (i + routeArrowPhase) / arrowCount;
+              const arrow = new THREE.Mesh(routeArrowGeo, routeArrowMat);
+              curve.getPointAt(u, routeArrowPt);
+              curve.getTangentAt(u, routeArrowTan);
+              arrow.position.set(routeArrowPt.x, routeArrowPt.y + 0.34, routeArrowPt.z);
+              arrow.rotation.y = Math.atan2(routeArrowTan.x, routeArrowTan.z);
+              routeGroup.add(arrow);
+              routeArrows.push(arrow);
             }
 
-            const [sx, sy, sz] = points[0];
+            // Only show a destination beacon; the moving emerald user marker serves as the source
             const [ex, ey, ez] = points[points.length - 1];
-
             const pinRingGeo = new THREE.TorusGeometry(0.85, 0.13, 8, 24);
             pinRingGeo.rotateX(Math.PI / 2);
 
-            const startRing = new THREE.Mesh(pinRingGeo, startPinMat);
-            startRing.position.set(sx, sy + 0.12, sz);
-            routeGroup.add(startRing);
-
-            const startPole = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.14, 0.14, 2.8, 10),
-              startPinMat
-            );
-            startPole.position.set(sx, sy + 1.5, sz);
-            routeGroup.add(startPole);
-
-            const startCap = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), startPinMat);
-            startCap.position.set(sx, sy + 3.05, sz);
-            routeGroup.add(startCap);
-
-            const destRing = new THREE.Mesh(pinRingGeo.clone(), destPinMat);
+            const destRing = new THREE.Mesh(pinRingGeo, destPinMat);
             destRing.position.set(ex, ey + 0.12, ez);
             routeGroup.add(destRing);
 
@@ -1268,27 +1396,40 @@ export const BlenderCampusScene = memo(
             destGem.position.set(ex, ey + 3.5, ez);
             routeGroup.add(destGem);
 
-            if (hasEnteredRef.current) {
-              TMP_BOX.setFromPoints(curvePts);
-              TMP_BOX.getCenter(TMP_CENTER);
-              TMP_BOX.getSize(TMP_SIZE);
-              const span = Math.max(22, Math.hypot(TMP_SIZE.x, TMP_SIZE.z));
-              TMP_TARGET.set(TMP_CENTER.x, 1.5, TMP_CENTER.z);
-              TMP_POS.set(
-                TMP_CENTER.x + span * 0.42,
-                Math.min(72, Math.max(20, span * 0.72)),
-                TMP_CENTER.z + span * 0.85
-              );
+            if (shouldReframe && hasEnteredRef.current) {
+              const [sx, sy, sz] = points[0];
+              const [nx, , nz] = points[1];
+              const dirLen = Math.hypot(nx - sx, nz - sz) || 1;
+              const dx = (nx - sx) / dirLen;
+              const dz = (nz - sz) / dirLen;
+              TMP_TARGET.set(sx + dx * 3.5, sy + 1.2, sz + dz * 3.5);
+              TMP_POS.set(sx - dx * 13.5, sy + 15.5, sz - dz * 13.5);
               startSingleFlight(TMP_POS, TMP_TARGET);
             } else {
               requestRender();
             }
           },
-          updatePdrMarker: (pos, headingDeg) => {
+          updatePdrMarker: (pos, headingDeg, followCamera) => {
             if (!pos) {
               pdrGroup.visible = false;
+              lastPdrPos = null;
+              followPending.set(0, 0, 0);
               requestRender();
               return;
+            }
+            if (followCamera && lastPdrPos && !isUserInteracting && !isAnimatingCamera) {
+              const dx = pos[0] - lastPdrPos.x;
+              const dz = pos[2] - lastPdrPos.z;
+              const stepDist = Math.hypot(dx, dz);
+              if (stepDist > 0.01 && stepDist < 12) {
+                followPending.x += dx;
+                followPending.z += dz;
+              }
+            }
+            if (!lastPdrPos) {
+              lastPdrPos = new THREE.Vector3(pos[0], pos[1], pos[2]);
+            } else {
+              lastPdrPos.set(pos[0], pos[1], pos[2]);
             }
             pdrGroup.visible = true;
             pdrGroup.position.set(pos[0], pos[1], pos[2]);
@@ -1338,10 +1479,14 @@ export const BlenderCampusScene = memo(
           while (routeGroup.children.length > 0) {
             const child = routeGroup.children[0] as THREE.Mesh;
             routeGroup.remove(child);
-            if (child.geometry) child.geometry.dispose();
+            if (child.geometry && child.geometry !== routeArrowGeo) {
+              child.geometry.dispose();
+            }
           }
+          routeCasingMat.dispose();
           routeTubeMat.dispose();
-          routeBeadMat.dispose();
+          routeArrowGeo.dispose();
+          routeArrowMat.dispose();
           startPinMat.dispose();
           destPinMat.dispose();
           pdrRingGeo.dispose();
@@ -1372,12 +1517,16 @@ export const BlenderCampusScene = memo(
       }, [selectedId]);
 
       useEffect(() => {
-        apiRef.current?.updateRoute(routePoints);
-      }, [routePoints]);
+        const shouldReframe = Boolean(
+          routePoints && routePoints.length >= 2 && routeKey && routeKey !== lastFramedRouteKeyRef.current
+        );
+        lastFramedRouteKeyRef.current = routePoints && routePoints.length >= 2 ? routeKey : null;
+        apiRef.current?.updateRoute(routePoints, shouldReframe);
+      }, [routeKey, routePoints]);
 
       useEffect(() => {
-        apiRef.current?.updatePdrMarker(pdrWorldPos, pdrHeadingDeg);
-      }, [pdrWorldPos, pdrHeadingDeg]);
+        apiRef.current?.updatePdrMarker(pdrWorldPos, pdrHeadingDeg, followPdr);
+      }, [followPdr, pdrHeadingDeg, pdrWorldPos]);
 
       useEffect(() => {
         apiRef.current?.updateUserGpsMarker(userGpsPos);

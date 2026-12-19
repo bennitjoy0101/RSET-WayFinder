@@ -835,13 +835,18 @@ export function computePdrNavigationPlan(
 
 export function evaluatePdrState(
   plan: PdrNavigationPlan,
-  progressMeters: number
+  progressMeters: number,
+  options?: { deferBuildingEntry?: boolean }
 ): PdrLiveState {
-  const clamped = Math.max(0, Math.min(plan.totalDistanceM, progressMeters));
-  const remainingMeters = Math.max(0, Math.round(plan.totalDistanceM - clamped));
+  const maxProgress =
+    options?.deferBuildingEntry && plan.outdoorEndDistM !== null
+      ? Math.min(plan.totalDistanceM, plan.outdoorEndDistM)
+      : plan.totalDistanceM;
+  const clamped = Math.max(0, Math.min(maxProgress, progressMeters));
+  const remainingMeters = Math.max(0, Math.round(maxProgress - clamped));
   const stepsTaken = Math.round(clamped / PDR_STRIDE_METERS);
-  const totalSteps = Math.max(1, Math.round(plan.totalDistanceM / PDR_STRIDE_METERS));
-  const arrived = clamped >= plan.totalDistanceM - 0.35;
+  const totalSteps = Math.max(1, Math.round(maxProgress / PDR_STRIDE_METERS));
+  const arrived = !options?.deferBuildingEntry && clamped >= plan.totalDistanceM - 0.35;
 
   let activeStepIndex = 0;
   for (let i = 0; i < plan.steps.length; i++) {
@@ -918,8 +923,13 @@ export function evaluatePdrState(
 
     // Check strict visibility rule:
     // Visible ONLY when a floor is chosen as source (while indoors) OR when we reach near to destination
+    // (suppressed while deferring building entry so user clicks "Enter Building" first).
     const distLeftToOutdoorEnd = seg.endDistM - clamped;
-    if (plan.dstBuildingId && distLeftToOutdoorEnd <= NEAR_DESTINATION_THRESHOLD_M) {
+    if (
+      !options?.deferBuildingEntry &&
+      plan.dstBuildingId &&
+      distLeftToOutdoorEnd <= NEAR_DESTINATION_THRESHOLD_M
+    ) {
       const dstGround = getBuildingFloorPlan(plan.dstBuildingId, 0);
       const entryDoor = dstGround?.exits[0];
       const entryNode = entryDoor ? dstGround?.nodes[entryDoor.navNodeId] : null;
