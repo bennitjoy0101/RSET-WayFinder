@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowRight,
   ArrowUpDown,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -65,6 +66,22 @@ import {
 type ActivePanel = 'places' | 'navigate' | null;
 type PickMode = 'source' | 'destination' | null;
 
+interface CampusEventItem {
+  id: string;
+  title: string;
+  destinationId: string;
+  venueLabel: string;
+}
+
+const CAMPUS_EVENTS: CampusEventItem[] = [
+  {
+    id: 'evt_campus_uncharted',
+    title: 'Campus Uncharted',
+    destinationId: 'room:rm_main_lh15',
+    venueLabel: 'LH - 15 · Main Building, 2nd Floor',
+  },
+];
+
 export default function App() {
   const sceneRef = useRef<BlenderCampusSceneHandle>(null);
   const srcInputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +89,7 @@ export default function App() {
   const mainZoomTimerRef = useRef<number | null>(null);
   const arrivedMainRef = useRef(false);
   const topLeftPanelRef = useRef<HTMLDivElement | null>(null);
+  const eventsPanelRef = useRef<HTMLDivElement | null>(null);
 
   const [hasEntered, setHasEntered] = useState(false);
   const [search, setSearch] = useState('');
@@ -90,6 +108,21 @@ export default function App() {
   const [srcDropdownOpen, setSrcDropdownOpen] = useState(false);
   const [dstDropdownOpen, setDstDropdownOpen] = useState(false);
   const [pickMode, setPickMode] = useState<PickMode>(null);
+  const [eventsOpen, setEventsOpen] = useState(false);
+
+  // Dismiss Events card when clicking or tapping anywhere outside
+  useEffect(() => {
+    if (!eventsOpen) return;
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      const container = eventsPanelRef.current;
+      if (!container || container.contains(e.target as Node)) return;
+      setEventsOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDownOutside, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside, true);
+    };
+  }, [eventsOpen]);
 
   // Dismiss Navigate / Where are you / Places dropdowns when clicking or tapping anywhere outside
   useEffect(() => {
@@ -321,40 +354,9 @@ export default function App() {
       };
     }
 
-    // Case 2: No destination chosen yet, but user specifically chose a FLOOR / ROOM as Source
-    if (srcEndpoint && srcEndpoint.floor !== null && srcEndpoint.buildingId) {
-      if (manualIndoorOverride && manualIndoorOverride.buildingId === srcEndpoint.buildingId) {
-        const plan = getBuildingFloorPlan(
-          manualIndoorOverride.buildingId,
-          manualIndoorOverride.floor
-        );
-        if (!plan) return null;
-        return {
-          plan,
-          x: manualIndoorOverride.x,
-          y: manualIndoorOverride.y,
-          headingDeg: manualIndoorOverride.headingDeg,
-          visibilityReason: 'source-floor' as const,
-        };
-      }
-      const plan = getBuildingFloorPlan(srcEndpoint.buildingId, srcEndpoint.floor);
-      if (!plan) return null;
-      const room = srcEndpoint.roomId
-        ? plan.rooms.find((r) => r.roomId === srcEndpoint.roomId)
-        : null;
-      const node = room?.navNodeId ? plan.nodes[room.navNodeId] : null;
-      const fallback = plan.stairs[0] ? plan.nodes[plan.stairs[0].navNodeId] : Object.values(plan.nodes)[0];
-      return {
-        plan,
-        x: node?.x ?? fallback?.x ?? plan.widthM / 2,
-        y: node?.y ?? fallback?.y ?? plan.heightM / 2,
-        headingDeg: 0,
-        visibilityReason: 'source-floor' as const,
-      };
-    }
-
+    // Wait until a destination is also selected before opening the indoor floor plan.
     return null;
-  }, [manualIndoorOverride, pdrPlan, pdrState, srcEndpoint]);
+  }, [manualIndoorOverride, pdrPlan, pdrState]);
 
   const showFloorPlan = Boolean(activeIndoorView && !floorPlanMinimized);
   const isNavigatingOutdoor = Boolean(
@@ -452,6 +454,26 @@ export default function App() {
     setDstQuery(ep.name);
     setDstDropdownOpen(false);
   }, []);
+
+  const handleSelectEvent = useCallback(
+    (event: CampusEventItem) => {
+      const ep = findNavEndpointById(event.destinationId);
+      if (!ep) return;
+      setEventsOpen(false);
+      setSelectedId(null);
+      setPickMode(null);
+      selectDestEndpoint(ep);
+      if (srcId === ep.id) {
+        selectSourceEndpoint(null);
+        setActivePanel('navigate');
+      } else if (!srcId) {
+        setActivePanel('navigate');
+      } else {
+        setActivePanel(null);
+      }
+    },
+    [selectDestEndpoint, selectSourceEndpoint, srcId]
+  );
 
   const handleEnterCampus = () => {
     setHasEntered(true);
@@ -2045,6 +2067,78 @@ export default function App() {
           </aside>
         )}
       </div>
+
+      {/* Small Events Card with Predefined Destinations */}
+      {hasEntered &&
+        !showFloorPlan &&
+        !mainFloorsOpen &&
+        !pendingEntryPlaceId &&
+        !(selectedPlace && selectedPlace.id !== 'main') && (
+        <div
+          ref={eventsPanelRef}
+          className="fixed right-4 top-[152px] sm:top-4 z-30 flex flex-col items-end gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setEventsOpen((prev) => !prev);
+              setActivePanel(null);
+            }}
+            aria-expanded={eventsOpen}
+            aria-label="Toggle campus events"
+            className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-xs sm:text-sm font-semibold shadow-xl transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 ${
+              eventsOpen
+                ? 'bg-amber-400 border-amber-300 text-slate-950'
+                : 'bg-slate-900/95 border-white/12 text-white hover:border-amber-400/60 hover:text-amber-200'
+            }`}
+          >
+            <Calendar
+              className={`w-4 h-4 shrink-0 ${eventsOpen ? 'text-slate-950' : 'text-amber-400'}`}
+              aria-hidden="true"
+            />
+            <span>Events</span>
+          </button>
+
+          {eventsOpen && (
+            <section
+              aria-label="Campus events"
+              className="w-64 sm:w-72 rounded-2xl border border-white/12 bg-slate-900/95 p-3 shadow-2xl flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h2 className="font-display text-sm font-semibold text-white">Events</h2>
+                <button
+                  type="button"
+                  onClick={() => setEventsOpen(false)}
+                  aria-label="Close events card"
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {CAMPUS_EVENTS.map((evt) => (
+                  <button
+                    key={evt.id}
+                    type="button"
+                    onClick={() => handleSelectEvent(evt)}
+                    className="w-full text-left rounded-xl border border-white/10 bg-slate-800/80 hover:border-amber-400/60 hover:bg-slate-800 px-3 py-2.5 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                        {evt.title}
+                      </p>
+                      <p className="text-[11px] text-amber-300/90 truncate mt-0.5">
+                        {evt.venueLabel}
+                      </p>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       {/* Top-Right Selected Building Details Card (hidden for Main Building, pending entry overlay, floor plan, or floors modal) */}
       {selectedPlace &&

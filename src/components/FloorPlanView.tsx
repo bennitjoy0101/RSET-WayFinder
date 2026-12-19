@@ -802,7 +802,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     return { room, stair };
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     dragRef.current = {
@@ -815,7 +815,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     };
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (dragRef.current.active) {
       const dx = e.clientX - dragRef.current.lastX;
       const dy = e.clientY - dragRef.current.lastY;
@@ -834,7 +834,7 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const wasClick = dragRef.current.active && !dragRef.current.moved;
     dragRef.current.active = false;
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
@@ -982,23 +982,26 @@ export const FloorPlanView: React.FC<FloorPlanViewProps> = ({
       {/* Interactive 2D Floor Plan Canvas */}
       <div
         ref={containerRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={() => {
-          dragRef.current.active = false;
-        }}
         onWheel={(e) => {
           e.preventDefault();
           const factor = e.deltaY < 0 ? 1.12 : 0.9;
           setZoom((z) => Math.max(0.7, Math.min(2.8, +(z * factor).toFixed(2))));
         }}
-        onPointerLeave={() => {
-          if (!dragRef.current.active) setHoveredRoomId(null);
-        }}
-        className={`relative flex-1 min-h-0 overflow-hidden touch-none select-none ${hoveredRoomId ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
+        className="relative flex-1 min-h-0 overflow-hidden touch-none select-none"
       >
-        <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={() => {
+            dragRef.current.active = false;
+          }}
+          onPointerLeave={() => {
+            if (!dragRef.current.active) setHoveredRoomId(null);
+          }}
+          className={`absolute inset-0 block h-full w-full touch-none ${hoveredRoomId ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
+        />
 
         {/* Architectural Compass Rose (Top-Right) */}
         <div
