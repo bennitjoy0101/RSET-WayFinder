@@ -52,6 +52,13 @@ import {
   filterNavEndpoints,
   findNavEndpointById,
 } from './utils/pdrNavigator';
+import {
+  DetectedBuildingMatch,
+  computeAffineAlignment,
+  detectUserBuilding,
+  gpsToMapPosition,
+  isPointInsideCampus,
+} from './utils/gpsAlignment';
 
 type ActivePanel = 'places' | 'navigate' | null;
 type PickMode = 'source' | 'destination' | null;
@@ -95,6 +102,27 @@ export default function App() {
   const [floorPlanMinimized, setFloorPlanMinimized] = useState(false);
   const [imuEnabled, setImuEnabled] = useState(false);
   const [imuNotice, setImuNotice] = useState<string | null>(null);
+
+  // Real-world GPS alignment (18 calibrated campus reference points in src/data/gpsConfig.ts)
+  const gpsAlignment = useMemo(() => computeAffineAlignment(), []);
+  const gpsWatchIdRef = useRef<number | null>(null);
+  const lastRawGpsRef = useRef<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const gpsAlignmentRef = useRef(gpsAlignment);
+  gpsAlignmentRef.current = gpsAlignment;
+  const [userGpsPos, setUserGpsPos] = useState<{ x: number; z: number; accuracyM?: number } | null>(null);
+  const [gpsDetectedBuilding, setGpsDetectedBuilding] = useState<DetectedBuildingMatch | null>(null);
+  const [gpsOutOfCampus, setGpsOutOfCampus] = useState(false);
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const [gpsLocating, setGpsLocating] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (gpsWatchIdRef.current !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+        gpsWatchIdRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
@@ -405,6 +433,76 @@ export default function App() {
     sceneRef.current?.flyToPreset(presetId);
   };
 
+  const applyGpsFix = useCallback(
+    (pos: GeolocationPosition, focusCamera: boolean) => {
+      const alignment = gpsAlignmentRef.current;
+      if (!alignment) return;
+      const { latitude, longitude, accuracy } = pos.coords;
+      lastRawGpsRef.current = { lat: latitude, lng: longitude, accuracy };
+      const mapped = gpsToMapPosition(latitude, longitude, alignment);
+
+      // If the user is outside the rendered campus bounds, do not drop an off-map pin
+      if (!isPointInsideCampus(mapped)) {
+        setUserGpsPos(null);
+        setGpsDetectedBuilding(null);
+        setGpsOutOfCampus(true);
+        setGpsNotice('You are not in campus');
+        return;
+      }
+
+      setGpsOutOfCampus(false);
+      setUserGpsPos({ x: mapped.x, z: mapped.z, accuracyM: accuracy });
+      const detected = detectUserBuilding(
+        { lat: latitude, lng: longitude },
+        mapped,
+        alignment
+      );
+      setGpsDetectedBuilding(detected);
+      if (detected) {
+        const ep = findNavEndpointById(`place:${detected.placeId}`);
+        if (ep) {
+          selectSourceEndpoint(ep);
+        }
+        setGpsNotice(
+          detected.match === 'inside'
+            ? `You are in ${detected.name}`
+            : `You are near ${detected.name} (~${detected.distanceMeters} m)`
+        );
+      } else {
+        setGpsNotice('You are here on campus');
+      }
+      if (focusCamera) {
+        setSelectedId(null);
+        setMainFloorsOpen(false);
+        setHasEntered(true);
+        sceneRef.current?.focusOnPosition(mapped.x, mapped.z);
+      }
+    },
+    [selectSourceEndpoint]
+  );
+
+  // Re-project the last live GPS fix immediately whenever calibration changes
+  useEffect(() => {
+    const last = lastRawGpsRef.current;
+    if (!last || !gpsAlignment) return;
+    const mapped = gpsToMapPosition(last.lat, last.lng, gpsAlignment);
+    if (!isPointInsideCampus(mapped)) {
+      setUserGpsPos(null);
+      setGpsDetectedBuilding(null);
+      setGpsOutOfCampus(true);
+      setGpsNotice('You are not in campus');
+      return;
+    }
+    setGpsOutOfCampus(false);
+    setUserGpsPos({ x: mapped.x, z: mapped.z, accuracyM: last.accuracy });
+    const detected = detectUserBuilding(
+      { lat: last.lat, lng: last.lng },
+      mapped,
+      gpsAlignment
+    );
+    setGpsDetectedBuilding(detected);
+  }, [gpsAlignment]);
+
   const handleSetCurrentLocation = useCallback(() => {
     if (srcBlurTimerRef.current !== null) {
       window.clearTimeout(srcBlurTimerRef.current);
@@ -412,12 +510,59 @@ export default function App() {
     }
     setPickMode(null);
     setActivePanel('navigate');
+    setHasEntered(true);
+
+    const activeAlignment = gpsAlignmentRef.current;
+
+    if (activeAlignment && 'geolocation' in navigator) {
+      setGpsLocating(true);
+      setGpsOutOfCampus(false);
+      setGpsNotice('Finding your GPS location...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setGpsLocating(false);
+          applyGpsFix(pos, true);
+          if (gpsWatchIdRef.current !== null) {
+            navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+          }
+          gpsWatchIdRef.current = navigator.geolocation.watchPosition(
+            (nextPos) => applyGpsFix(nextPos, false),
+            () => {
+              // Keep last good fix silently on intermittent watch errors
+            },
+            { enableHighAccuracy: true, maximumAge: 5000, timeout: 12000 }
+          );
+        },
+        (err) => {
+          setGpsLocating(false);
+          setGpsNotice(
+            err.code === err.PERMISSION_DENIED
+              ? 'Location access denied. Select your current building below.'
+              : 'Could not read GPS signal. Select your current building below.'
+          );
+          setSrcDropdownOpen(true);
+          requestAnimationFrame(() => {
+            srcInputRef.current?.focus();
+            srcInputRef.current?.select();
+          });
+        },
+        { enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }
+      );
+      return;
+    }
+
+    if (!activeAlignment) {
+      setGpsNotice('GPS alignment is unavailable. Select your building below.');
+    } else if (!('geolocation' in navigator)) {
+      setGpsNotice('GPS is unavailable on this browser. Select your building below.');
+    }
+
     setSrcDropdownOpen(true);
     requestAnimationFrame(() => {
       srcInputRef.current?.focus();
       srcInputRef.current?.select();
     });
-  }, []);
+  }, [applyGpsFix]);
 
   // Take 1 PDR step (+0.72 m stride)
   const handlePdrStep = useCallback(() => {
@@ -739,6 +884,8 @@ export default function App() {
         routePoints={pdrPlan?.outdoorRoutePoints ?? null}
         pdrWorldPos={pdrState?.outdoorPos ?? null}
         pdrHeadingDeg={pdrState?.headingDeg ?? 0}
+        userGpsPos={userGpsPos}
+        gpsDetectedPlaceId={gpsDetectedBuilding?.placeId ?? null}
         onSelectPlace={handleSelectPlace}
       />
 
@@ -880,6 +1027,8 @@ export default function App() {
       {/* Main Building 4-Floor Maps Modal (Ground, 1st, 2nd, 3rd Floors) */}
       {mainFloorsOpen && (
         <MainBuildingFloorsModal
+          initialSrcId={srcId}
+          initialDstId={dstId}
           onClose={() => {
             setMainFloorsOpen(false);
             sceneRef.current?.flyToPlace('main');
@@ -889,7 +1038,36 @@ export default function App() {
             const targetRole = srcId ? 'destination' : 'source';
             handleAssignEndpoint(targetRole, `floor:b_main:${floor}`);
           }}
+          onStartNavigation={(newSrcId, newDstId) => {
+            const srcEp = newSrcId ? findNavEndpointById(newSrcId) : null;
+            const dstEp = newDstId ? findNavEndpointById(newDstId) : null;
+            selectSourceEndpoint(srcEp);
+            selectDestEndpoint(dstEp);
+            setMainFloorsOpen(false);
+            setFloorPlanMinimized(false);
+            setActivePanel('navigate');
+          }}
         />
+      )}
+
+      {/* Floating Out-of-Campus Alert Banner (visible even when Navigate panel is closed) */}
+      {hasEntered && gpsOutOfCampus && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-rose-950/95 border border-rose-400/60 text-rose-100 text-xs sm:text-sm font-semibold shadow-2xl whitespace-nowrap"
+        >
+          <LocateFixed className="w-4 h-4 text-rose-300 shrink-0" aria-hidden="true" />
+          <span>You are not in campus</span>
+          <button
+            type="button"
+            onClick={() => setGpsOutOfCampus(false)}
+            aria-label="Dismiss out of campus notice"
+            className="ml-1 p-0.5 rounded text-rose-300 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       {/* Top-Left Explorer Header + Organized Primary Actions */}
@@ -1001,6 +1179,24 @@ export default function App() {
                 )}
               </div>
             </div>
+
+            {gpsNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`px-2.5 py-2 rounded-lg border text-[11px] leading-snug ${
+                  gpsOutOfCampus
+                    ? 'bg-rose-500/20 border-rose-400/50 text-rose-100 font-semibold'
+                    : gpsDetectedBuilding || userGpsPos
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100 font-medium'
+                      : gpsLocating
+                        ? 'bg-sky-500/15 border-sky-400/35 text-sky-100'
+                        : 'bg-slate-800/80 border-white/10 text-slate-300'
+                }`}
+              >
+                {gpsNotice}
+              </div>
+            )}
 
             {pickMode && (
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-sky-500/15 border border-sky-400/35 text-xs text-sky-200">
